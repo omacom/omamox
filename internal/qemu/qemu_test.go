@@ -365,9 +365,13 @@ func TestGuestFileReadAndWrite(t *testing.T) {
 						mu.Lock()
 						oh := handles[a.Handle]
 						data := files[oh.path]
-						// Force multi-chunk reads (10 bytes at a time)
 						rem := data[oh.offset:]
-						n := min(len(rem), 10)
+						n := min(len(rem), a.Count)
+						// Force short reads for the small fixture. The large file
+						// already spans multiple requests at the normal chunk size.
+						if len(data) <= a.Count {
+							n = min(n, 10)
+						}
 						chunk := rem[:n]
 						oh.offset += n
 						eof := oh.offset >= len(data)

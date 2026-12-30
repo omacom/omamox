@@ -327,7 +327,8 @@ func TestHardeningSnapshotSafetyMultiDiskAndGuestSetTime(t *testing.T) {
 
 func TestHardeningPoolReadinessBackoffAndClaimError(t *testing.T) {
 	m, env := newTestManager(t)
-	m.poolSyncInterval = 40 * time.Millisecond
+	// Use the pool wakeup without a periodic reconciliation competing for the claim.
+	m.poolSyncInterval = time.Hour
 
 	// Verify exponential backoff schedule 5s -> 15s -> 30s -> 60s -> 120s
 	wantBackoff := []time.Duration{5 * time.Second, 15 * time.Second, 30 * time.Second, 60 * time.Second, 120 * time.Second, 120 * time.Second}
@@ -347,10 +348,16 @@ func TestHardeningPoolReadinessBackoffAndClaimError(t *testing.T) {
 
 	// Gate readiness probe until we explicitly allow it
 	readyAllowed := false
+	readinessAttempts := 0
+	retried := make(chan struct{})
 	env.mu.Lock()
 	env.guestExecFn = func(sockPath, path string, args []string, stdin []byte) (int, string, string, error) {
 		if path == "/bin/sh" {
 			env.mu.Lock()
+			readinessAttempts++
+			if readinessAttempts == 2 {
+				close(retried)
+			}
 			ok := readyAllowed
 			env.mu.Unlock()
 			if !ok {
@@ -370,8 +377,12 @@ func TestHardeningPoolReadinessBackoffAndClaimError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// While readiness returns exit 1, standby must stay warming (Ready == 0)
-	time.Sleep(150 * time.Millisecond)
+	// A retry proves that the first failed readiness check was processed.
+	select {
+	case <-retried:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("standby did not retry the failed readiness check: %+v", m.PoolStatus())
+	}
 	if st := m.PoolStatus(); st.Ready != 0 || st.Warming != 1 {
 		t.Fatalf("standby must not pause before readiness check succeeds: %+v", st)
 	}

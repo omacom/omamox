@@ -1264,7 +1264,8 @@ func TestManagerTailscaleConfigKeySecurityProvisioningAndReconcile(t *testing.T)
 func TestManagerStandbyPoolWarmClaimFallbackAndDrain(t *testing.T) {
 	t.Setenv("OMAMOX_TAILSCALE_AUTHKEY", "")
 	m, env := newTestManager(t)
-	m.poolSyncInterval = 50 * time.Millisecond
+	// Exercise pool wakeups without a periodic reconciliation competing for the standby lock.
+	m.poolSyncInterval = time.Hour
 
 	// Import a base image
 	baseSrc := filepath.Join(t.TempDir(), "omarchy-base.qcow2")
@@ -1410,18 +1411,27 @@ func TestManagerStandbyPoolWarmClaimFallbackAndDrain(t *testing.T) {
 		t.Fatalf("expected secrets scrubbed from seed.iso after successful warm claim")
 	}
 
+	// Wait for the replacement standby so its readiness probe is in the shared call log.
+	refilled := waitPoolReady(1, standbyName)
+	replacementName := refilled.Standbys[0].Name
+
 	// Verify guest-set-time and guest-exec ran with OMAMOX_FORCE_PROVISION=1 and full script
 	env.mu.Lock()
-	calls := append([]mockGuestExecCall(nil), env.guestExecCalls...)
+	var calls []mockGuestExecCall
+	for _, call := range env.guestExecCalls {
+		if call.SockPath == claimedPaths.QGASock {
+			calls = append(calls, call)
+		}
+	}
 	setTimeCalls := env.guestSetTimeCalls
 	env.mu.Unlock()
 	if setTimeCalls < 1 {
 		t.Fatalf("expected GuestSetTime to be called on warm claim, got %d", setTimeCalls)
 	}
 	if len(calls) != 1 {
-		t.Fatalf("expected 1 guest-exec call during warm claim, got %d", len(calls))
+		t.Fatalf("expected 1 guest-exec call on the claimed VM, got %d", len(calls))
 	}
-	if calls[0].SockPath != claimedPaths.QGASock || calls[0].Path != "/bin/bash" ||
+	if calls[0].Path != "/bin/bash" ||
 		len(calls[0].Args) != 2 || calls[0].Args[1] != "OMAMOX_FORCE_PROVISION=1 bash -s" ||
 		!strings.Contains(calls[0].Stdin, "VM_HOST='fast-dev'") ||
 		!strings.Contains(calls[0].Stdin, "VM_USER='omarchy'") ||
@@ -1434,10 +1444,6 @@ func TestManagerStandbyPoolWarmClaimFallbackAndDrain(t *testing.T) {
 	if !strings.Contains(string(sshCfg), "Host omamox-fast-dev") || strings.Contains(string(sshCfg), "_pool-") {
 		t.Fatalf("unexpected ssh_config after claim:\n%s", string(sshCfg))
 	}
-
-	// Verify pool automatically refills with a brand-new standby
-	refilled := waitPoolReady(1, standbyName)
-	replacementName := refilled.Standbys[0].Name
 
 	// Non-matching CreateVM (e.g. ModeFull or Shares or StartNow=false) must fall back to cold creation
 	coldFull, err := m.CreateVM(model.CreateVMRequest{
@@ -1633,7 +1639,8 @@ func TestManagerAuthorizedSSHKeysPersistenceDedupAndInjection(t *testing.T) {
 	if _, err := m.ImportImage(model.ImportImageRequest{Name: "base", SourcePath: baseSrc, TinyReady: true, Copy: true}); err != nil {
 		t.Fatalf("ImportImage: %v", err)
 	}
-	m.poolSyncInterval = 50 * time.Millisecond
+	// Let SetPoolConfig wake the manager without a timer racing the warm claim.
+	m.poolSyncInterval = time.Hour
 	m.StartPoolManager()
 	t1 := 1
 	imgBase := "base"
