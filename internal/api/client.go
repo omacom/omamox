@@ -415,7 +415,11 @@ func (c *Client) SendKeysVM(name string, keys []string, text string) error {
 		Keys: keys,
 		Text: text,
 	}
-	return c.doWithClient(c.httpClient, http.MethodPost, vmPath(name, "/keys"), body, nil)
+	hc := c.httpClient
+	if text != "" {
+		hc = c.longClient // returns when the text is typed, 20-40 ms per character
+	}
+	return c.doWithClient(hc, http.MethodPost, vmPath(name, "/keys"), body, nil)
 }
 
 func (c *Client) MouseVM(name string, req model.MouseRequest) error {

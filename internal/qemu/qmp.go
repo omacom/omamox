@@ -185,6 +185,12 @@ func (c *QMPClient) Screendump(path string) error {
 
 // SendKey injects a simultaneous key combination into the guest using QKeyCode names.
 func (c *QMPClient) SendKey(keys []string) error {
+	return c.SendKeyHold(keys, 0)
+}
+
+// SendKeyHold is SendKey with a hold time per key, or QEMU's default (100 ms) when hold is 0.
+// QEMU waits that long after each press and each release, and queues what comes in meanwhile.
+func (c *QMPClient) SendKeyHold(keys []string, hold time.Duration) error {
 	if len(keys) == 0 {
 		return errors.New("at least one key is required")
 	}
@@ -199,9 +205,11 @@ func (c *QMPClient) SendKey(keys []string) error {
 			"data": k,
 		})
 	}
-	_, err := c.Execute("send-key", map[string]any{
-		"keys": entries,
-	})
+	args := map[string]any{"keys": entries}
+	if hold > 0 {
+		args["hold-time"] = hold.Milliseconds()
+	}
+	_, err := c.Execute("send-key", args)
 	return err
 }
 
