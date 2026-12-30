@@ -11,6 +11,10 @@ namespace omamox {
 
 namespace {
 
+constexpr uint32_t kShiftLeft = 0xffe1;
+// QEMU passes on one key event every 10 ms and drops what doesn't fit its queue, about 340 events
+constexpr int kKeyEventMs = 11;
+
 uint16_t readBe16(const uchar* p) {
     return static_cast<uint16_t>((uint16_t(p[0]) << 8) | uint16_t(p[1]));
 }
@@ -41,6 +45,9 @@ VncClient::VncClient(QObject* parent) : QObject(parent) {
             failAndStop(QStringLiteral("QEMU VNC connection timed out"));
         }
     });
+    m_keyTimer.setSingleShot(true);
+    m_keyTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_keyTimer, &QTimer::timeout, this, &VncClient::sendNextKey);
 }
 
 VncClient::~VncClient() {
@@ -126,6 +133,8 @@ void VncClient::startWebSocket(const QString& wsUrl, const QString& bearerToken)
 
 void VncClient::stop() {
     m_connectTimer.stop();
+    m_keyTimer.stop();
+    m_pendingKeys.clear();
     m_state = State::Idle;
     m_wsBuf.clear();
     m_rfbBuf.clear();
@@ -496,6 +505,15 @@ void VncClient::sendPointerEvent(int x, int y, uint8_t buttonMask) {
 
 void VncClient::sendKeyEvent(uint32_t keysym, bool pressed) {
     if (m_state != State::Running || keysym == 0) return;
+    // Keys pressed during a paste come after it, and letting go of Shift doesn't disturb it
+    if (m_keyTimer.isActive()) {
+        m_pendingKeys.append({keysym, pressed});
+        return;
+    }
+    writeKeyEvent(keysym, pressed);
+}
+
+void VncClient::writeKeyEvent(uint32_t keysym, bool pressed) {
     QByteArray msg(8, '\0');
     auto* p = reinterpret_cast<uchar*>(msg.data());
     p[0] = 4;
@@ -524,6 +542,12 @@ uint32_t VncClient::unicodeToX11Keysym(char32_t cp) {
     return 0;
 }
 
+bool VncClient::needsShift(char32_t cp) {
+    // QEMU looks a keysym up on a US layout and presses that one key: '!' alone types 1
+    return (cp >= 'A' && cp <= 'Z') ||
+           (cp < 0x80 && cp != 0 && std::strchr("~!@#$%^&*()_+{}|:\"<>?", static_cast<int>(cp)));
+}
+
 void VncClient::sendTextAsKeys(const QString& text) {
     if (m_state != State::Running || text.isEmpty()) return;
     const QList<uint> ucs4 = text.toUcs4();
@@ -536,9 +560,20 @@ void VncClient::sendTextAsKeys(const QString& text) {
         prevWasCr = (cp == '\r');
         const uint32_t sym = unicodeToX11Keysym(cp);
         if (sym == 0) continue;
-        sendKeyEvent(sym, true);
-        sendKeyEvent(sym, false);
+        const bool shift = needsShift(cp);
+        if (shift) m_pendingKeys.append({kShiftLeft, true});
+        m_pendingKeys.append({sym, true});
+        m_pendingKeys.append({sym, false});
+        if (shift) m_pendingKeys.append({kShiftLeft, false});
     }
+    if (!m_keyTimer.isActive()) sendNextKey();
+}
+
+void VncClient::sendNextKey() {
+    if (m_pendingKeys.isEmpty()) return;
+    const auto [sym, pressed] = m_pendingKeys.takeFirst();
+    writeKeyEvent(sym, pressed);
+    m_keyTimer.start(kKeyEventMs);
 }
 
 void VncClient::copyRawBgrxToRgb32(const uchar* src, uchar* dst, int pixelCount) {

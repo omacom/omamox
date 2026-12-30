@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QImage>
+#include <QList>
 #include <QLocalSocket>
 #include <QObject>
 #include <QSslSocket>
@@ -10,6 +11,8 @@
 #include <QTimer>
 
 #include <cstdint>
+
+#include <utility>
 
 namespace omamox {
 
@@ -37,6 +40,7 @@ public:
     // Pure helpers exposed for unit testing
     static void copyRawBgrxToRgb32(const uchar* src, uchar* dst, int pixelCount);
     static uint32_t unicodeToX11Keysym(char32_t cp);
+    static bool needsShift(char32_t cp);
 
 signals:
     void connected(const QString& info);
@@ -64,6 +68,8 @@ private:
     void sendSetPixelFormatAndEncodings();
     void sendFramebufferUpdateRequest(bool incremental);
     void failAndStop(const QString& reason);
+    void writeKeyEvent(uint32_t keysym, bool pressed);
+    void sendNextKey();
 
     State m_state = State::Idle;
     bool m_useWs = false;
@@ -74,6 +80,8 @@ private:
     QLocalSocket* m_local = nullptr;
     QTcpSocket* m_tcp = nullptr;
     QTimer m_connectTimer;
+    QTimer m_keyTimer;
+    QList<std::pair<uint32_t, bool>> m_pendingKeys;
 
     QByteArray m_wsBuf;
     QByteArray m_rfbBuf;

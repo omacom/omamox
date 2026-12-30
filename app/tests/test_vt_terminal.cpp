@@ -245,6 +245,10 @@ private slots:
         QCOMPARE(VncClient::unicodeToX11Keysym('\t'), uint32_t(0xff09));
         QCOMPARE(VncClient::unicodeToX11Keysym('A'), uint32_t('A'));
         QCOMPARE(VncClient::unicodeToX11Keysym(0x20AC), uint32_t(0x010020AC));
+
+        for (const char c : QByteArrayLiteral("AZ~!@#$%^&*()_+{}|:\"<>?")) QVERIFY2(VncClient::needsShift(char32_t(c)), &c);
+        for (const char c : QByteArrayLiteral("az09`-=[]\\;',./ \n\t")) QVERIFY2(!VncClient::needsShift(char32_t(c)), &c);
+        QVERIFY(!VncClient::needsShift(0x20AC));
     }
 
     void desktopItemSchedulesBoundedAutoReconnect() {
