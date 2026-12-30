@@ -3914,6 +3914,11 @@ func (m *Manager) reconcileVMLocked(vm *model.VM) (*model.VM, bool) {
 	newPoolReady := vm.PoolReady
 	newLastErr := vm.LastError
 	newCPUPercent, newMemRSS := vm.CPUPercent, vm.MemRSSBytes
+	newDiskActual := vm.DiskActual
+	var disk syscall.Stat_t
+	if err := syscall.Stat(paths.Disk, &disk); err == nil {
+		newDiskActual = disk.Blocks * 512
+	}
 	transitionedToStopped := false
 
 	if qmp, err := qemu.DialQMP(paths.QMPSock, 400*time.Millisecond); err == nil {
@@ -4035,7 +4040,7 @@ func (m *Manager) reconcileVMLocked(vm *model.VM) (*model.VM, bool) {
 	if newState != vm.State || newPID != vm.PID || !slices.Equal(newIPs, vm.GuestIPs) ||
 		newTSIP != vm.TailscaleIP || newTSDNS != vm.TailscaleDNS ||
 		newPoolReady != vm.PoolReady || newLastErr != vm.LastError ||
-		newCPUPercent != vm.CPUPercent || newMemRSS != vm.MemRSSBytes {
+		newCPUPercent != vm.CPUPercent || newMemRSS != vm.MemRSSBytes || newDiskActual != vm.DiskActual {
 		if updated, err := m.store.UpdateVM(vm.Name, func(v *model.VM) error {
 			v.State = newState
 			v.PID = newPID
@@ -4047,6 +4052,7 @@ func (m *Manager) reconcileVMLocked(vm *model.VM) (*model.VM, bool) {
 			v.LastError = newLastErr
 			v.CPUPercent = newCPUPercent
 			v.MemRSSBytes = newMemRSS
+			v.DiskActual = newDiskActual
 			return nil
 		}); err == nil {
 			return updated, true

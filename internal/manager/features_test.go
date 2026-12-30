@@ -671,6 +671,14 @@ func TestLiveProcCPUAndRSSSampling(t *testing.T) {
 	if stopped.CPUPercent != 0 || stopped.MemRSSBytes != 0 {
 		t.Fatalf("expected cleared metrics on stop, got rss=%d cpu=%.1f", stopped.MemRSSBytes, stopped.CPUPercent)
 	}
+	// The disk grows with use, and its size is still shown when the VM is stopped
+	if err := os.WriteFile(m.VMPaths(vm.Name).Disk, make([]byte, 3<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if grown, err := m.GetVM(vm.Name); err != nil || grown.DiskActual < 3<<20 || grown.DiskActual <= stopped.DiskActual {
+		t.Fatalf("expected the disk usage to follow the disk, got %+v err=%v (was %d)", grown, err, stopped.DiskActual)
+	}
+
 }
 
 func TestEphemeralAutoDeleteAndGPUAccel(t *testing.T) {
