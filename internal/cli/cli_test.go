@@ -1259,6 +1259,17 @@ func TestV1OpenPanelStatusAndShortcuts(t *testing.T) {
 	if err := cmdNew(mockClient, []string{"bad2", "--size", "m", "--preset", "small"}); err == nil {
 		t.Fatal("expected error for --size with --preset")
 	}
+	// A command that takes one name doesn't act on the first of several
+	for _, run := range []func() error{
+		func() error { return cmdNew(mockClient, []string{"extra1", "extra2", "--no-start"}) },
+		func() error { return cmdRemove(mockClient, []string{"desk1", "desk2", "--force"}) },
+		func() error { return cmdLifecycle(mockClient, "restart", []string{"desk1", "desk2"}) },
+		func() error { return cmdImport(mockClient, []string{"vm.tar.gz", "desk2"}) },
+	} {
+		if err := run(); err == nil || !strings.HasPrefix(err.Error(), "usage: ") {
+			t.Fatalf("expected a usage error for an extra argument, got %v", err)
+		}
+	}
 	if err := cmdNew(mockClient, []string{"bad3", "--size", "xxl"}); err == nil {
 		t.Fatal("expected error for invalid --size")
 	}

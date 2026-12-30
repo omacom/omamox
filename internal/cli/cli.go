@@ -743,7 +743,7 @@ func cmdNew(client *api.Client, args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return errors.New("usage: omamox new <name> [--full] [--size s|m|l] [--image base] [--recipe name|file.md] [--iso path] [--share path]")
 	}
 
@@ -1325,7 +1325,7 @@ func cmdStart(client *api.Client, args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return errors.New("usage: omamox start <name> [--wait] [--wait-timeout 30s]")
 	}
 	startedAt := time.Now()
@@ -1343,7 +1343,7 @@ func cmdStart(client *api.Client, args []string) error {
 }
 
 func cmdLifecycle(client *api.Client, action string, args []string) error {
-	if len(args) < 1 {
+	if len(args) != 1 {
 		return fmt.Errorf("usage: omamox %s <name>", action)
 	}
 	name := args[0]
@@ -1368,7 +1368,7 @@ func cmdStop(client *api.Client, args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return errors.New("usage: omamox stop <name> [--force]")
 	}
 	vm, err := client.StopVM(fs.Arg(0), *force)
@@ -1386,7 +1386,7 @@ func cmdRemove(client *api.Client, args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return errors.New("usage: omamox rm <name> [--force]")
 	}
 	name := fs.Arg(0)
@@ -2010,7 +2010,7 @@ func cmdSnap(client *api.Client, args []string) error {
 		if err := parseFlags(fs, rest); err != nil {
 			return err
 		}
-		if fs.NArg() < 1 {
+		if fs.NArg() < 1 || fs.NArg() > 2 {
 			return errors.New("usage: omamox snap create <vm> [snapshot-name] [--disk-only] [--keep N]")
 		}
 		vmName := fs.Arg(0)
@@ -2109,7 +2109,7 @@ func cmdSnap(client *api.Client, args []string) error {
 		return nil
 
 	case "restore":
-		if len(rest) < 2 {
+		if len(rest) != 2 {
 			return errors.New("usage: omamox snap restore <vm> <snapshot-name>")
 		}
 		if err := client.RestoreSnapshot(rest[0], rest[1]); err != nil {
@@ -2119,7 +2119,7 @@ func cmdSnap(client *api.Client, args []string) error {
 		return nil
 
 	case "rm", "delete":
-		if len(rest) < 2 {
+		if len(rest) != 2 {
 			return errors.New("usage: omamox snap rm <vm> <snapshot-name>")
 		}
 		if err := client.DeleteSnapshot(rest[0], rest[1]); err != nil {
@@ -2139,7 +2139,7 @@ func cmdClone(client *api.Client, args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if fs.NArg() < 2 {
+	if fs.NArg() != 2 {
 		return errors.New("usage: omamox clone <src>[@<snapshot>] <dst> [--start]")
 	}
 	srcSpec := fs.Arg(0)
@@ -2161,7 +2161,7 @@ func cmdExport(client *api.Client, args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() < 1 || fs.NArg() > 2 {
 		return errors.New("usage: omamox export <vm> [dest.tar.gz]")
 	}
 	vmName := fs.Arg(0)
@@ -2217,7 +2217,7 @@ func cmdImport(client *api.Client, args []string) error {
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if fs.NArg() < 1 {
+	if fs.NArg() != 1 {
 		return errors.New("usage: omamox import <archive.tar.gz> [--name new-vm]")
 	}
 	archivePath := expandHome(strings.TrimSpace(fs.Arg(0)))
@@ -2319,7 +2319,7 @@ func cmdImage(cfg config.Config, addrOverride string, client *api.Client, args [
 		if err := parseFlags(fs, rest); err != nil {
 			return err
 		}
-		if fs.NArg() < 2 {
+		if fs.NArg() != 2 {
 			return errors.New("usage: omamox image import <name> <path> [--kind base|iso] [--desc ...] [--tiny-ready] [--no-copy] [--kernel path] [--initrd path] [--kernel-args ...]")
 		}
 		resolvePath := func(raw string) string {
@@ -2358,7 +2358,7 @@ func cmdImage(cfg config.Config, addrOverride string, client *api.Client, args [
 		if err := parseFlags(fs, rest); err != nil {
 			return err
 		}
-		if fs.NArg() < 2 {
+		if fs.NArg() != 2 {
 			return errors.New("usage: omamox image seal <vm> <image-name> [--desc ...] [--sysprep]")
 		}
 		img, err := client.SealVM(fs.Arg(0), model.SealVMRequest{
@@ -2374,7 +2374,7 @@ func cmdImage(cfg config.Config, addrOverride string, client *api.Client, args [
 		return nil
 
 	case "rm", "delete":
-		if len(rest) < 1 {
+		if len(rest) != 1 {
 			return errors.New("usage: omamox image rm <name>")
 		}
 		if err := client.DeleteImage(rest[0]); err != nil {
