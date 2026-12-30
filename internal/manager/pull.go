@@ -30,7 +30,6 @@ import (
 
 const (
 	defaultOmarchyManifestBase = "https://nightly.omarchy.org"
-	defaultOmarchyISOURL       = "https://iso.omarchy.org/omarchy-4.6.3-x86.iso"
 	defaultOmarchyISOName      = "omarchy-4.6.3"
 	defaultOmarchyISODesc      = "Official Omarchy 4.6.3 installer ISO"
 	defaultPullDiskSpaceBuffer = int64(512 * 1024 * 1024) // 512 MiB headroom
@@ -177,6 +176,10 @@ func pickCloudEntry(c *omarchyCloudEntry, arch string) (urlStr, sha, ver string,
 }
 
 func (m *Manager) resolvePullShortcut(spec pullSpec) (pullSpec, error) {
+	return m.resolvePullShortcutForArch(spec, hostArchName())
+}
+
+func (m *Manager) resolvePullShortcutForArch(spec pullSpec, arch string) (pullSpec, error) {
 	shortcut := strings.ToLower(strings.TrimSpace(spec.URL))
 	channel := "stable"
 	if strings.HasSuffix(shortcut, "-edge") {
@@ -185,7 +188,6 @@ func (m *Manager) resolvePullShortcut(spec pullSpec) (pullSpec, error) {
 
 	switch shortcut {
 	case "", "omarchy-cloud", "omarchy-cloud-edge":
-		arch := hostArchName()
 		if envURL := strings.TrimSpace(os.Getenv("OMAMOX_CLOUD_IMAGE_URL")); envURL != "" && channel == "stable" {
 			spec.URL = envURL
 			spec.Name = firstNonEmpty(spec.Name, "omarchy-cloud")
@@ -276,8 +278,15 @@ func (m *Manager) resolvePullShortcut(spec pullSpec) (pullSpec, error) {
 		return spec, nil
 
 	case "omarchy-iso":
-		spec.URL = defaultOmarchyISOURL
-		spec.Name = firstNonEmpty(spec.Name, defaultOmarchyISOName)
+		suffix := "x86"
+		defaultName := defaultOmarchyISOName
+		if arch == "aarch64" {
+			suffix = arch
+			// Older ARM hosts may already have the x86 ISO under the unsuffixed name.
+			defaultName += "-" + arch
+		}
+		spec.URL = fmt.Sprintf("https://iso.omarchy.org/%s-%s.iso", defaultOmarchyISOName, suffix)
+		spec.Name = firstNonEmpty(spec.Name, defaultName)
 		if spec.Kind == "" {
 			spec.Kind = model.ImageKindISO
 		}
@@ -294,7 +303,10 @@ func (m *Manager) resolvePullShortcut(spec pullSpec) (pullSpec, error) {
 		return spec, nil
 
 	case "omarchy-iso-edge":
-		mf, err := fetchOmarchyManifest(fmt.Sprintf("%s/edge/latest.json", m.manifestBase()))
+		if arch == "aarch64" {
+			channel = "edge-aarch64"
+		}
+		mf, err := fetchOmarchyManifest(fmt.Sprintf("%s/%s/latest.json", m.manifestBase(), channel))
 		if err != nil {
 			return pullSpec{}, err
 		}
@@ -305,6 +317,9 @@ func (m *Manager) resolvePullShortcut(spec pullSpec) (pullSpec, error) {
 		defaultName := "omarchy-edge"
 		if ver != "" {
 			defaultName = "omarchy-edge-" + ver
+		}
+		if arch == "aarch64" {
+			defaultName += "-" + arch
 		}
 		spec.URL = strings.TrimSpace(mf.URL)
 		spec.Name = firstNonEmpty(spec.Name, defaultName)
