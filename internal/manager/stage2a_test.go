@@ -795,6 +795,12 @@ func TestVideoRecordingLifecycleAndAutoFinalizeOnStopAndDelete(t *testing.T) {
 	if !live.Active || live.Frames < 1 {
 		t.Fatalf("expected active recording with >=1 frame, got %+v", live)
 	}
+	if _, err := m.ScreenshotVM(vm.Name); err != nil {
+		t.Fatalf("ScreenshotVM while recording: %v", err)
+	}
+	if err := m.TypeTextVM(vm.Name, "hi"); err != nil {
+		t.Fatalf("TypeTextVM while recording: %v", err)
+	}
 
 	done, err := m.StopRecording(vm.Name)
 	if err != nil {

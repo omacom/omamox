@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -36,11 +38,20 @@ func DialQMP(sockPath string, timeout time.Duration) (*QMPClient, error) {
 	if timeout <= 0 {
 		timeout = 3 * time.Second
 	}
+	deadline := time.Now().Add(timeout)
 	conn, err := net.DialTimeout("unix", sockPath, timeout)
+	// QEMU serves one client at a time and lets few wait: more are refused with EAGAIN
+	for errors.Is(err, syscall.EAGAIN) {
+		if !time.Now().Before(deadline) {
+			return nil, fmt.Errorf("%w: %w", os.ErrDeadlineExceeded, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+		conn, err = net.DialTimeout("unix", sockPath, timeout)
+	}
 	if err != nil {
 		return nil, err
 	}
-	_ = conn.SetDeadline(time.Now().Add(timeout))
+	_ = conn.SetDeadline(deadline)
 
 	c := &QMPClient{
 		conn: conn,

@@ -420,7 +420,8 @@ func serveMockVMQMP(ln net.Listener, env *mockEnv, pid int, diskPath, qmpSock st
 		if err != nil {
 			return
 		}
-		go func(c net.Conn) {
+		// One client at a time, like QEMU
+		func(c net.Conn) {
 			defer c.Close()
 			_, _ = c.Write([]byte(`{"QMP":{"version":{"qemu":{"major":9,"minor":1,"micro":0}},"capabilities":[]}}` + "\n"))
 			rd := bufio.NewReader(c)

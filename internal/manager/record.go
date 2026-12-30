@@ -510,21 +510,41 @@ func (m *Manager) StartRecording(name, outPath string, fps int) (model.Recording
 		defer os.Remove(tmpPPM)
 
 		var recErr error
-		qmp, qerr := qemu.DialQMP(paths.QMPSock, 2*time.Second)
-		if qerr != nil {
-			recErr = fmt.Errorf("qmp dial: %w", qerr)
-		} else {
-			defer qmp.Close()
-		}
-
-		captureFrame := func() bool {
-			if qmp == nil {
+		frames := 0
+		var last []byte
+		write := func(frame []byte) bool {
+			if _, werr := stdin.Write(frame); werr != nil {
+				recErr = fmt.Errorf("write frame to ffmpeg: %w", werr)
 				return false
 			}
-			_ = qmp.SetDeadline(time.Now().Add(2 * time.Second))
-			if derr := qmp.Screendump(tmpPPM); derr != nil {
+			frames++
+			rec.mu.Lock()
+			rec.status.Frames = frames
+			rec.mu.Unlock()
+			return true
+		}
+		// Repeat the last picture for the frames missed while QEMU was busy, so the video keeps real time.
+		fill := func() bool {
+			for due := int(time.Since(now) * time.Duration(fps) / time.Second); last != nil && frames < due; {
+				if !write(last) {
+					return false
+				}
+			}
+			return true
+		}
+		// QEMU serves one QMP client at a time, so let go of it between frames: screenshots,
+		// typing, clicks, snapshots and pausing have to work while the VM is recorded.
+		captureFrame := func() bool {
+			qmp, qerr := qemu.DialQMP(paths.QMPSock, 2*time.Second)
+			if qerr != nil {
+				recErr = fmt.Errorf("qmp dial: %w", qerr)
+				return errors.Is(qerr, os.ErrDeadlineExceeded) && fill() // busy with someone else
+			}
+			derr := qmp.Screendump(tmpPPM)
+			_ = qmp.Close()
+			if derr != nil {
 				recErr = fmt.Errorf("qmp screendump: %w", derr)
-				return false
+				return errors.Is(derr, os.ErrDeadlineExceeded) && fill()
 			}
 			frame, rerr := os.ReadFile(tmpPPM)
 			if rerr != nil {
@@ -534,13 +554,10 @@ func (m *Manager) StartRecording(name, outPath string, fps int) (model.Recording
 			if len(frame) == 0 {
 				return true
 			}
-			if _, werr := stdin.Write(frame); werr != nil {
-				recErr = fmt.Errorf("write frame to ffmpeg: %w", werr)
+			if !fill() || !write(frame) {
 				return false
 			}
-			rec.mu.Lock()
-			rec.status.Frames++
-			rec.mu.Unlock()
+			last = frame
 			return true
 		}
 
