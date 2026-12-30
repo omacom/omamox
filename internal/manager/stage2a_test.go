@@ -136,7 +136,35 @@ func TestHostDefaultsPersistenceAndCreateVMWiring(t *testing.T) {
 		t.Fatalf("clone did not inherit hardened host default isolation: %+v", cloned)
 	}
 
-	// 7. Isolation boundary validation: reject bridge, PCI passthrough, port forwards; imply NoSSHForward + accept_routes=false even when default accept_routes=true
+	// 7. Imports follow the same rules, from the exported VM or from this host's defaults
+	hardened := func(vm *model.VM) bool {
+		return vm.IsolateNetwork && vm.NoSSHForward && vm.SSHPort == 0 && vm.TailscaleAcceptRoutes != nil && !*vm.TailscaleAcceptRoutes
+	}
+	openArchive, err := m.ExportVM(vm2.Name, "")
+	if err != nil {
+		t.Fatalf("ExportVM open: %v", err)
+	}
+	isoArchive, err := m.ExportVM(vm1.Name, "")
+	if err != nil {
+		t.Fatalf("ExportVM isolated: %v", err)
+	}
+	if vm, err := m.ImportVM(openArchive, "imported-default-iso"); err != nil || !hardened(vm) {
+		t.Fatalf("import did not follow the host's isolation default: %+v err=%v", vm, err)
+	}
+	if _, err := m.SetDefaults(model.UpdateHostDefaultsRequest{IsolateNetwork: &isoFalse}); err != nil {
+		t.Fatalf("turn off default isolation: %v", err)
+	}
+	if vm, err := m.ImportVM(isoArchive, "imported-iso"); err != nil || !hardened(vm) {
+		t.Fatalf("import lost the VM's isolation: %+v err=%v", vm, err)
+	}
+	if vm, err := m.ImportVM(openArchive, "imported-open"); err != nil || vm.IsolateNetwork || vm.SSHPort == 0 {
+		t.Fatalf("import isolated an open VM: %+v err=%v", vm, err)
+	}
+	if _, err := m.SetDefaults(model.UpdateHostDefaultsRequest{IsolateNetwork: &isoTrue}); err != nil {
+		t.Fatalf("restore default isolation: %v", err)
+	}
+
+	// 8. Isolation boundary validation: reject bridge, PCI passthrough, port forwards; imply NoSSHForward + accept_routes=false even when default accept_routes=true
 	if _, err := m.CreateVM(model.CreateVMRequest{Name: "iso-bridge", NetworkMode: "bridge", BridgeName: "br0"}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("expected ErrInvalid for isolated bridge VM, got %v", err)
 	}

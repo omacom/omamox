@@ -306,6 +306,17 @@ func (m *Manager) ImportVM(archivePath, newName string) (*model.VM, error) {
 		netMode = "user"
 		bridgeName = ""
 	}
+	isolate := meta.IsolateNetwork || m.GetDefaults().IsolateNetwork
+	if isolate {
+		netMode = "user"
+		bridgeName = ""
+	}
+	noSSHForward := meta.NoSSHForward || isolate
+	acceptRoutes := cloneBoolPtr(meta.TailscaleAcceptRoutes)
+	if isolate && !meta.IsolateNetwork {
+		f := false
+		acceptRoutes = &f
+	}
 	preset := strings.TrimSpace(meta.Preset)
 	if preset == "" {
 		preset = "custom"
@@ -321,7 +332,7 @@ func (m *Manager) ImportVM(archivePath, newName string) (*model.VM, error) {
 	}
 
 	sshPort := 0
-	if netMode == "user" {
+	if netMode == "user" && !noSSHForward && !meta.PureTailscaleSSH {
 		p, err := m.allocateSSHPortExcluding(m.usedPortsLocked(""))
 		if err != nil {
 			m.catMu.Unlock()
@@ -418,6 +429,11 @@ func (m *Manager) ImportVM(archivePath, newName string) (*model.VM, error) {
 		Notes:             meta.Notes,
 		State:             model.StateStopped,
 		CreatedAt:         time.Now().UTC(),
+
+		IsolateNetwork:        isolate,
+		PureTailscaleSSH:      meta.PureTailscaleSSH,
+		NoSSHForward:          noSSHForward,
+		TailscaleAcceptRoutes: acceptRoutes,
 	}
 
 	if info, err := m.ops.inspectDisk(dstPaths.Disk); err == nil && info != nil {
