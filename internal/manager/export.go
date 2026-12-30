@@ -43,6 +43,12 @@ func (m *Manager) ExportVMToWriter(name string, w io.Writer) error {
 		return fmt.Errorf("vm disk missing (%s): %w", paths.Disk, err)
 	}
 
+	diskPath, cleanupDisk, err := m.standaloneDisk(paths)
+	if err != nil {
+		return err
+	}
+	defer cleanupDisk()
+
 	meta := *vm
 	meta.InstanceID = ""
 	meta.RuntimeName = ""
@@ -93,7 +99,7 @@ func (m *Manager) ExportVMToWriter(name string, w io.Writer) error {
 		return fmt.Errorf("write vm.json: %w", err)
 	}
 
-	if err := writeTarFile(tw, paths.Disk, "disk.qcow2"); err != nil {
+	if err := writeTarFile(tw, diskPath, "disk.qcow2"); err != nil {
 		return fmt.Errorf("write disk.qcow2: %w", err)
 	}
 
@@ -114,6 +120,30 @@ func (m *Manager) ExportVMToWriter(name string, w io.Writer) error {
 		return fmt.Errorf("close gzip writer: %w", err)
 	}
 	return nil
+}
+
+// standaloneDisk returns a disk that can be read on another host. A VM created from an image
+// only holds what changed since, so it is merged with that image into a temporary file.
+func (m *Manager) standaloneDisk(paths qemu.VMPaths) (string, func(), error) {
+	info, err := m.ops.inspectDisk(paths.Disk)
+	if err != nil {
+		return "", nil, fmt.Errorf("inspect vm disk: %w", err)
+	}
+	if info.BackingFile == "" {
+		return paths.Disk, func() {}, nil
+	}
+
+	tmpDir, err := os.MkdirTemp(paths.DataDir, ".export-*")
+	if err != nil {
+		return "", nil, fmt.Errorf("create export staging dir: %w", err)
+	}
+	cleanup := func() { _ = os.RemoveAll(tmpDir) }
+	merged := filepath.Join(tmpDir, "disk.qcow2")
+	if err := m.ops.convertToBase(paths.Disk, merged); err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("merge vm disk with its base image: %w", err)
+	}
+	return merged, cleanup, nil
 }
 
 // ExportVM exports a stopped VM to a .tar.gz file on disk (defaulting into cfg.ExportsDir())

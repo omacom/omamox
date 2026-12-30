@@ -917,6 +917,33 @@ func TestExportImportRoundTripAndTraversalRejection(t *testing.T) {
 		t.Fatalf("expected seed.iso regenerated on import: %v", err)
 	}
 
+	// A disk that builds on a base image is exported merged with it
+	srcDisk := m.VMPaths(vm.Name).Disk
+	inspect := m.ops.inspectDisk
+	m.ops.inspectDisk = func(path string) (*qemu.DiskInfo, error) {
+		info, err := inspect(path)
+		if err == nil && path == srcDisk {
+			info.BackingFile = "/images/base.qcow2"
+		}
+		return info, err
+	}
+	m.ops.convertToBase = func(srcPath, destPath string) error {
+		return os.WriteFile(destPath, []byte("merged:"+srcPath), 0o644)
+	}
+	if archivePath, err = m.ExportVM(vm.Name, ""); err != nil {
+		t.Fatalf("ExportVM with base image: %v", err)
+	}
+	merged, err := m.ImportVM(archivePath, "imported-merged")
+	if err != nil {
+		t.Fatalf("ImportVM with base image: %v", err)
+	}
+	if got, err := os.ReadFile(m.VMPaths(merged.Name).Disk); err != nil || string(got) != "merged:"+srcDisk {
+		t.Fatalf("expected the merged disk in the archive, got %q err=%v", got, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(srcDisk), ".export-*")); len(left) != 0 {
+		t.Fatalf("export left files behind: %v", left)
+	}
+
 	// Reject malicious archives: path traversal, absolute path, symlink, unknown file
 	badCases := []struct {
 		label string

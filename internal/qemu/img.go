@@ -17,6 +17,7 @@ type DiskInfo struct {
 	Format      string `json:"format"`
 	VirtualSize int64  `json:"virtual-size"`
 	ActualSize  int64  `json:"actual-size"`
+	BackingFile string `json:"backing-filename"`
 	Snapshots   []struct {
 		ID           string `json:"id"`
 		Name         string `json:"name"`
