@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -257,8 +258,22 @@ func TestHardeningSnapshotSafetyMultiDiskAndGuestSetTime(t *testing.T) {
 	}
 
 	// Create live snapshot, reject duplicate live snapshot, live restore calls GuestSetTime
+	var flushed []string
+	m.ops.guestFSFreeze = func(string, time.Duration) (int, error) {
+		flushed = append(flushed, "freeze")
+		return 1, nil
+	}
+	m.ops.guestFSThaw = func(string, time.Duration) (int, error) {
+		if snaps, _ := m.ListSnapshots(vm.Name); len(snaps) == 1 {
+			flushed = append(flushed, "thaw before snapshot")
+		}
+		return 1, nil
+	}
 	if _, err := m.CreateSnapshot(vm.Name, "live-1"); err != nil {
 		t.Fatalf("CreateSnapshot live: %v", err)
+	}
+	if !slices.Equal(flushed, []string{"freeze", "thaw before snapshot"}) {
+		t.Fatalf("expected the guest's disk to be flushed before a live snapshot, got %v", flushed)
 	}
 	if _, err := m.CreateSnapshot(vm.Name, "live-1"); !errors.Is(err, ErrExists) {
 		t.Fatalf("expected ErrExists on duplicate live snapshot, got %v", err)

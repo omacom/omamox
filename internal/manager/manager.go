@@ -3168,6 +3168,11 @@ func (m *Manager) CreateSnapshotWithOptions(name, snapName string, diskOnly bool
 				return model.Snapshot{}, snapErr
 			}
 		} else {
+			// Clones only get the disk, so write out what the guest still holds in memory.
+			if vm.State == model.StateRunning && m.guestPing(paths.QGASock, 2*time.Second) == nil {
+				m.tryFreezeGuestFS(paths.QGASock)
+				m.thawGuestFS(paths.QGASock)
+			}
 			snapErr := qmp.SaveVM(snapName)
 			_ = qmp.Close()
 			if snapErr != nil {
