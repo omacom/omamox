@@ -167,8 +167,11 @@ Requires `swtpm`, `edk2-ovmf`, and IOMMU + `vfio-pci` binding for secondary GPU 
 On Arch / Omarchy:
 
 ```bash
-# Headless server / CLI (pure --headless VMs need only qemu-base + edk2-ovmf)
-sudo pacman -S --needed qemu-base edk2-ovmf openssh
+# Headless server / CLI with native UEFI firmware
+case $(uname -m) in
+  aarch64) sudo pacman -S --needed qemu-base edk2-aarch64 openssh ;;
+  x86_64)  sudo pacman -S --needed qemu-base edk2-ovmf openssh ;;
+esac
 
 # Additional QEMU display modules for non-headless VNC/Screen VMs
 sudo pacman -S --needed qemu-hw-display-virtio-vga qemu-hw-display-virtio-gpu qemu-hw-display-virtio-gpu-pci

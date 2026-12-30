@@ -241,6 +241,13 @@ func qemuBinaryNameForArch(arch string) string {
 	return "qemu-system-x86_64"
 }
 
+func efiFirmwareForArch(arch string) (name, pkg string) {
+	if normalizeArch(arch) == "arm64" {
+		return "ARM64 EFI firmware", "edk2-aarch64"
+	}
+	return "OVMF UEFI firmware", "edk2-ovmf"
+}
+
 func parseGPUAccelSupport(deviceHelp string) bool {
 	return strings.Contains(deviceHelp, "virtio-gpu-gl-pci") || strings.Contains(deviceHelp, "egl-headless")
 }
@@ -393,14 +400,7 @@ func Doctor(dataDir string) []model.DoctorCheck {
 	caps := Detect()
 	arch := cmp.Or(caps.Arch, runtime.GOARCH)
 	qemuName := qemuBinaryNameForArch(arch)
-	fwName := "OVMF UEFI firmware"
-	fwMissing := "not found (UEFI VMs need edk2-ovmf)"
-	fwHint := "sudo pacman -S edk2-ovmf"
-	if normalizeArch(arch) == "arm64" {
-		fwName = "ARM64 EFI firmware"
-		fwMissing = "not found (ARM64 UEFI VMs need edk2-aarch64)"
-		fwHint = "sudo pacman -S edk2-aarch64"
-	}
+	fwName, fwPackage := efiFirmwareForArch(arch)
 	checks := []model.DoctorCheck{
 		{
 			Name:    qemuName,
@@ -423,8 +423,8 @@ func Doctor(dataDir string) []model.DoctorCheck {
 		{
 			Name:    fwName,
 			OK:      caps.OVMFCodePath != "",
-			Detail:  cmp.Or(caps.OVMFCodePath, fwMissing),
-			FixHint: fwHint,
+			Detail:  cmp.Or(caps.OVMFCodePath, "not found (UEFI VMs need "+fwPackage+")"),
+			FixHint: "sudo pacman -S " + fwPackage,
 		},
 		{
 			Name:     "Display device",

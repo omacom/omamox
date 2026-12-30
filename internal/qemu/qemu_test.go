@@ -1059,6 +1059,7 @@ func TestCopyFileReflinkOrFallbackAndOVMFCache(t *testing.T) {
 	// LaunchWithBoot must fail clearly when UEFI=true and OVMF is missing (no silent BIOS fallback)
 	uefiPaths := ResolveVMPaths(filepath.Join(dir, "uefi-data"), filepath.Join(dir, "uefi-run"))
 	if _, err := LaunchWithBoot(&model.VM{Name: "uefi-fail", UEFI: true}, uefiPaths, BootOptions{}, Capabilities{
+		Arch:       "amd64",
 		QEMUBinary: "/usr/bin/qemu-system-x86_64",
 	}); err == nil || !strings.Contains(err.Error(), "OVMF") {
 		t.Fatalf("expected clear OVMF error when UEFI=true without OVMF firmware, got %v", err)
@@ -1353,6 +1354,35 @@ func TestProcSampleAndComputeCPUPercent(t *testing.T) {
 	}
 	if _, err := ReadProcSample(0); err == nil {
 		t.Fatalf("expected error for invalid pid 0")
+	}
+}
+
+func TestLaunchMissingFirmwareHints(t *testing.T) {
+	for _, tc := range []struct {
+		arch, binary, firmware string
+	}{
+		{"arm64", "qemu-system-aarch64", "edk2-aarch64"},
+		{"aarch64", "qemu-system-aarch64", "edk2-aarch64"},
+		{"amd64", "qemu-system-x86_64", "edk2-ovmf"},
+	} {
+		t.Run(tc.arch, func(t *testing.T) {
+			dir := t.TempDir()
+			paths := ResolveVMPaths(filepath.Join(dir, "data"), filepath.Join(dir, "run"))
+			vm := &model.VM{Name: "installer", Headless: true, UEFI: true}
+			caps := Capabilities{Arch: tc.arch}
+
+			_, err := LaunchWithBoot(vm, paths, BootOptions{}, caps)
+			if err == nil || !strings.Contains(err.Error(), tc.binary) || !strings.Contains(err.Error(), tc.firmware) {
+				t.Errorf("missing QEMU: want %s and %s, got %v", tc.binary, tc.firmware, err)
+			}
+
+			// A missing firmware image must stop the launch before invoking QEMU.
+			caps.QEMUBinary = filepath.Join(dir, tc.binary)
+			_, err = LaunchWithBoot(vm, paths, BootOptions{}, caps)
+			if err == nil || !strings.Contains(err.Error(), tc.firmware) {
+				t.Errorf("missing UEFI firmware: want %s, got %v", tc.firmware, err)
+			}
+		})
 	}
 }
 

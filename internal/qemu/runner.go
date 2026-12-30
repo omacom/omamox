@@ -1107,7 +1107,8 @@ func Launch(vm *model.VM, paths VMPaths, isoPath string, caps Capabilities) (int
 func LaunchWithBoot(vm *model.VM, paths VMPaths, boot BootOptions, caps Capabilities) (int, error) {
 	arch := effectiveArch(vm, caps)
 	if caps.QEMUBinary == "" {
-		return 0, fmt.Errorf("%s not found (install with: sudo pacman -S qemu-full edk2-ovmf)", qemuBinaryNameForArch(arch))
+		_, pkg := efiFirmwareForArch(arch)
+		return 0, fmt.Errorf("%s not found (install with: sudo pacman -S qemu-full %s)", qemuBinaryNameForArch(arch), pkg)
 	}
 	if !vm.Headless && !vm.GPUAccel && caps.VirtioVGAError != "" {
 		return 0, fmt.Errorf("display device unavailable for non-headless VM %q: %s (install: %s)", vm.Name, caps.VirtioVGAError, virtioVGAFixHint(arch))
@@ -1130,7 +1131,8 @@ func LaunchWithBoot(vm *model.VM, paths VMPaths, boot BootOptions, caps Capabili
 			varsPath = caps.OVMFSecbootVarsPath
 		}
 		if codePath == "" || (arch != "arm64" && varsPath == "") {
-			return 0, fmt.Errorf("UEFI requested for VM %q but OVMF firmware was not found (install edk2-ovmf or disable UEFI)", vm.Name)
+			name, pkg := efiFirmwareForArch(arch)
+			return 0, fmt.Errorf("%s was not found for VM %q (install %s)", name, vm.Name, pkg)
 		}
 		if varsPath != "" {
 			ovmfCaps := caps
