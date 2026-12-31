@@ -179,7 +179,7 @@ OmPage {
 
         OmCheckBox {
             id: headlessDefaultCheck
-            text: "Headless by default (no virtual display / VNC)"
+            text: "Headless by default (no virtual display)"
             enabled: App.defaultsSupported
             onToggled: if (!root.syncingDefaults) root.defaultsDirty = true
         }

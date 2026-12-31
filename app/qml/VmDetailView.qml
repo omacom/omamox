@@ -612,8 +612,14 @@ Item {
                 }
             }
 
-            // TAB 1: Embedded Desktop (Gliff over SSH when available, QEMU VNC fallback otherwise)
+            // TAB 1: Embedded Desktop (streaming remote display with automatic fallback)
             Item {
+                id: screenTab
+
+                readonly property bool isError: root.isRunning && desktopView.backend === "error"
+                readonly property bool isConnecting: root.isRunning && !isError && !desktopView.hasFrame
+                readonly property bool showOverlay: !root.isRunning || isError || isConnecting
+
                 DesktopView {
                     id: desktopView
                     anchors.fill: parent
@@ -621,44 +627,136 @@ Item {
                     visible: root.isRunning
                 }
 
-                // Overlay while connecting, errored, or stopped
-                ColumnLayout {
-                    anchors.centerIn: parent
-                    spacing: 14
-                    visible: !root.isRunning || (!desktopView.hasFrame && desktopView.backend !== "gliff" && desktopView.backend !== "vnc")
+                // Overlay while connecting, errored, or stopped (fades out cleanly on first frame)
+                Item {
+                    id: screenOverlay
+                    anchors.fill: parent
+                    opacity: screenTab.showOverlay ? 1.0 : 0.0
+                    visible: opacity > 0.0
 
-                    Text {
-                        Layout.alignment: Qt.AlignHCenter
-                        text: !root.isRunning
-                            ? ((vm.name || "") + " is " + (vm.state || "stopped"))
-                            : (desktopView.statusText.length > 0 ? desktopView.statusText : "Connecting to screen…")
-                        font.family: Theme.uiFont
-                        font.pixelSize: 14
-                        color: desktopView.backend === "error" ? Theme.red : Theme.muted
+                    Behavior on opacity {
+                        NumberAnimation { duration: 180; easing.type: Easing.OutQuad }
                     }
 
-                    RowLayout {
-                        Layout.alignment: Qt.AlignHCenter
-                        spacing: 8
+                    Rectangle {
+                        anchors.fill: parent
+                        color: Theme.background
+                    }
 
-                        OmButton {
-                            visible: !root.isRunning
-                            text: "Start Instance"
-                            variant: "primary"
-                            onClicked: App.startVm(vm.name)
+                    ColumnLayout {
+                        anchors.centerIn: parent
+                        spacing: 18
+
+                        // CRT power-on monitor glyph
+                        Rectangle {
+                            id: crtTube
+                            Layout.alignment: Qt.AlignHCenter
+                            width: 120
+                            height: 76
+                            radius: 8
+                            color: "transparent"
+                            border.width: 1
+                            border.color: screenTab.isError ? Qt.alpha(Theme.red, 0.55) : Theme.border
+
+                            Rectangle {
+                                id: crtBeam
+                                anchors.centerIn: parent
+                                visible: root.isRunning
+                                width: screenTab.isError ? 88 : 4
+                                height: 2
+                                radius: 1
+                                color: screenTab.isError ? Theme.red : Theme.accent
+                                opacity: screenTab.isError ? 0.85 : 1.0
+                            }
+
+                            SequentialAnimation {
+                                id: crtLoop
+                                running: screenTab.isConnecting && screenOverlay.visible
+                                loops: Animation.Infinite
+                                onRunningChanged: {
+                                    if (!running) {
+                                        crtBeam.width = screenTab.isError ? 88 : 4
+                                        crtBeam.height = 2
+                                        crtBeam.opacity = screenTab.isError ? 0.85 : 1.0
+                                    }
+                                }
+                                NumberAnimation { target: crtBeam; property: "width"; from: 4; to: 88; duration: 420; easing.type: Easing.OutCubic }
+                                ParallelAnimation {
+                                    NumberAnimation { target: crtBeam; property: "height"; from: 2; to: 44; duration: 520; easing.type: Easing.OutQuad }
+                                    NumberAnimation { target: crtBeam; property: "opacity"; from: 1.0; to: 0.14; duration: 520 }
+                                }
+                                PauseAnimation { duration: 600 }
+                                ParallelAnimation {
+                                    NumberAnimation { target: crtBeam; property: "height"; to: 2; duration: 180; easing.type: Easing.InQuad }
+                                    NumberAnimation { target: crtBeam; property: "opacity"; to: 1.0; duration: 180 }
+                                }
+                                NumberAnimation { target: crtBeam; property: "width"; to: 4; duration: 260; easing.type: Easing.InCubic }
+                                PauseAnimation { duration: 500 }
+                            }
                         }
 
-                        OmButton {
-                            visible: root.isRunning && desktopView.backend === "error"
-                            text: "Retry"
-                            variant: "primary"
-                            onClicked: desktopView.reconnect()
+                        ColumnLayout {
+                            Layout.alignment: Qt.AlignHCenter
+                            spacing: 6
+
+                            Text {
+                                id: screenCaption
+                                property int dotCount: 0
+                                Layout.alignment: Qt.AlignHCenter
+                                text: !root.isRunning
+                                    ? ((vm.name || "") + " is " + (vm.state || "stopped"))
+                                    : (screenTab.isError
+                                       ? "Couldn't reach the screen"
+                                       : ("Connecting to screen" + ".".repeat(dotCount) + " ".repeat(3 - dotCount)))
+                                font.family: screenTab.isConnecting ? Theme.monoFont : Theme.uiFont
+                                font.pixelSize: screenTab.isConnecting ? 12 : 14
+                                color: screenTab.isError ? Theme.red : Theme.muted
+
+                                Timer {
+                                    interval: 400
+                                    repeat: true
+                                    running: screenTab.isConnecting && screenOverlay.visible
+                                    onTriggered: screenCaption.dotCount = (screenCaption.dotCount + 1) % 4
+                                }
+                            }
+
+                            Text {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.maximumWidth: 360
+                                visible: screenTab.isError && desktopView.statusText.length > 0
+                                text: desktopView.statusText
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.WordWrap
+                                font.family: Theme.monoFont
+                                font.pixelSize: 11
+                                color: Theme.muted
+                            }
                         }
 
-                        OmButton {
-                            visible: root.isRunning && desktopView.backend === "error" && desktopView.vncAvailable
-                            text: "Use QEMU VNC"
-                            onClicked: desktopView.switchBackend("vnc")
+                        RowLayout {
+                            Layout.alignment: Qt.AlignHCenter
+                            visible: !root.isRunning || screenTab.isError
+                            spacing: 8
+
+                            OmButton {
+                                visible: !root.isRunning
+                                text: "Start Instance"
+                                variant: "primary"
+                                onClicked: App.startVm(vm.name)
+                            }
+
+                            OmButton {
+                                visible: screenTab.isError
+                                text: "Retry"
+                                variant: "primary"
+                                onClicked: desktopView.reconnect()
+                            }
+
+                            OmButton {
+                                visible: screenTab.isError && desktopView.vncAvailable
+                                text: "Use fallback display"
+                                onClicked: desktopView.switchBackend("vnc")
+                            }
                         }
                     }
                 }
@@ -666,54 +764,93 @@ Item {
 
             // TAB 2: Snapshots (opened from ⋯ menu)
             OmPage {
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 16
+                id: snapshotsPage
 
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 4
+                property string chosenMode: ""
+                readonly property string captureMode: !root.isRunning
+                    ? "disk"
+                    : (chosenMode.length > 0 ? chosenMode : (vm.headless === true ? "disk" : "live"))
 
-                        Text {
-                            Layout.fillWidth: true
-                            text: "Snapshots"
-                            font.family: Theme.uiFont
-                            font.pixelSize: 20
-                            font.weight: Font.DemiBold
-                            color: Theme.foreground
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: "Point-in-time checkpoints for " + (vm.name || "this instance") + " you can roll back to anytime."
-                            font.family: Theme.uiFont
-                            font.pixelSize: 13
-                            color: Theme.muted
-                            elide: Text.ElideRight
-                        }
-                    }
-
-                    OmButton {
-                        visible: (App.defaults.snapshot_keep || 0) > 0 && App.snapshots.length > (App.defaults.snapshot_keep || 0)
-                        text: "Prune to " + App.defaults.snapshot_keep
-                        variant: "ghost"
-                        onClicked: App.pruneSnapshots(vm.name, App.defaults.snapshot_keep)
-                    }
-
-                    OmButton {
-                        text: "Take Snapshot"
-                        variant: "primary"
-                        onClicked: takeSnapshotDialog.openForVm()
-                    }
+                function submitSnapshot() {
+                    if (!vm || !vm.name) return
+                    var diskOnly = !root.isRunning || captureMode === "disk"
+                    App.createSnapshot(vm.name, snapNameInput.text.trim(), diskOnly, App.defaults.snapshot_keep || 0)
+                    snapNameInput.text = ""
                 }
 
                 ColumnLayout {
                     Layout.fillWidth: true
-                    Layout.topMargin: 32
-                    visible: App.snapshots.length > 0
+                    spacing: 4
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Snapshots"
+                        font.family: Theme.uiFont
+                        font.pixelSize: 20
+                        font.weight: Font.DemiBold
+                        color: Theme.foreground
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Checkpoints of " + (vm.name || "this instance") + ". Restore one to roll back."
+                        font.family: Theme.uiFont
+                        font.pixelSize: 13
+                        color: Theme.muted
+                        elide: Text.ElideRight
+                    }
+                }
+
+                // Inline capture row
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 28
+                    spacing: 8
+
+                    OmTextField {
+                        id: snapNameInput
+                        Layout.fillWidth: true
+                        placeholderText: "Name — timestamped if blank"
+                        onAccepted: snapshotsPage.submitSnapshot()
+                    }
+
+                    OmSegmentedControl {
+                        visible: root.isRunning
+                        model: [
+                            { value: "live", label: "Memory & disk" },
+                            { value: "disk", label: "Disk only" }
+                        ]
+                        value: snapshotsPage.captureMode
+                        onActivated: function(mode) { snapshotsPage.chosenMode = mode }
+                    }
+
+                    OmButton {
+                        text: "Snapshot"
+                        variant: "primary"
+                        onClicked: snapshotsPage.submitSnapshot()
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 8
+                    text: !root.isRunning
+                        ? "Instance is stopped, so this captures disk only."
+                        : (snapshotsPage.captureMode === "live"
+                           ? "Saves memory and disk. Resumes right where you left off."
+                           : "Disk only. Smaller, boots fresh on restore.")
+                    font.family: Theme.uiFont
+                    font.pixelSize: 11
+                    color: Theme.muted
+                }
+
+                // Snapshot list (or hairline empty row in the same slot)
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 20
                     spacing: 0
 
-                    OmSectionHeader { title: "Saved Checkpoints" }
+                    OmDivider { Layout.fillWidth: true }
 
                     Repeater {
                         model: App.snapshots
@@ -746,112 +883,51 @@ Item {
                             }
                         }
                     }
+
+                    Item {
+                        Layout.fillWidth: true
+                        implicitHeight: 58
+                        visible: App.snapshots.length === 0
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            text: "No snapshots yet. Take one before an upgrade or a risky experiment."
+                            font.family: Theme.monoFont
+                            font.pixelSize: 11
+                            color: Theme.muted
+                            elide: Text.ElideRight
+                        }
+
+                        OmDivider {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                        }
+                    }
                 }
 
-                ColumnLayout {
+                RowLayout {
                     Layout.fillWidth: true
-                    Layout.topMargin: 32
-                    visible: App.snapshots.length === 0
+                    Layout.topMargin: 12
+                    visible: (App.defaults.snapshot_keep || 0) > 0 && App.snapshots.length > (App.defaults.snapshot_keep || 0)
                     spacing: 12
 
-                    OmDivider { Layout.fillWidth: true }
-
                     Text {
                         Layout.fillWidth: true
-                        Layout.topMargin: 36
-                        text: "No snapshots yet"
-                        horizontalAlignment: Text.AlignHCenter
-                        font.family: Theme.uiFont
-                        font.pixelSize: 14
-                        color: Theme.foreground
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: "Capture a checkpoint before upgrades or risky experiments, then restore in seconds."
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
-                        font.family: Theme.uiFont
-                        font.pixelSize: 13
+                        text: App.snapshots.length + " snapshots · keeping " + App.defaults.snapshot_keep
+                        font.family: Theme.monoFont
+                        font.pixelSize: 11
                         color: Theme.muted
                     }
 
                     OmButton {
-                        Layout.alignment: Qt.AlignHCenter
-                        Layout.topMargin: 6
-                        text: "Take Snapshot"
-                        variant: "primary"
-                        onClicked: takeSnapshotDialog.openForVm()
+                        text: "Prune to " + App.defaults.snapshot_keep
+                        variant: "ghost"
+                        compact: true
+                        onClicked: App.pruneSnapshots(vm.name, App.defaults.snapshot_keep)
                     }
-                }
-
-                OmDialog {
-                    id: takeSnapshotDialog
-
-                    property string captureMode: "live" // "live" | "disk"
-
-                    function openForVm() {
-                        snapNameInput.text = ""
-                        captureMode = (root.isRunning && vm.headless !== true) ? "live" : "disk"
-                        open()
-                        snapNameInput.forceActiveFocus()
-                    }
-
-                    width: 420
-                    title: "Take Snapshot"
-                    description: "Save a checkpoint of " + (vm.name || "this instance") + "."
-
-                    onAccepted: {
-                        var diskOnly = !root.isRunning || captureMode === "disk"
-                        App.createSnapshot(vm.name, snapNameInput.text.trim(), diskOnly, App.defaults.snapshot_keep || 0)
-                    }
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 16
-
-                        OmField {
-                            label: "Name"
-
-                            OmTextField {
-                                id: snapNameInput
-                                Layout.fillWidth: true
-                                placeholderText: "Timestamped automatically if blank"
-                                onAccepted: takeSnapshotDialog.accept()
-                            }
-                        }
-
-                        OmField {
-                            visible: root.isRunning
-                            label: "Capture"
-                            hint: takeSnapshotDialog.captureMode === "live"
-                                ? "Saves memory & disk — resumes right where you left off"
-                                : "Quiesced disk only — smaller, boots fresh on restore"
-
-                            OmSegmentedControl {
-                                Layout.fillWidth: true
-                                fill: true
-                                model: [
-                                    { value: "live", label: "Memory & disk" },
-                                    { value: "disk", label: "Disk only" }
-                                ]
-                                value: takeSnapshotDialog.captureMode
-                                onActivated: function(mode) { takeSnapshotDialog.captureMode = mode }
-                            }
-                        }
-                    }
-
-                    actions: [
-                        OmButton {
-                            text: "Cancel"
-                            onClicked: takeSnapshotDialog.reject()
-                        },
-                        OmButton {
-                            text: "Take Snapshot"
-                            variant: "primary"
-                            onClicked: takeSnapshotDialog.accept()
-                        }
-                    ]
                 }
             }
 

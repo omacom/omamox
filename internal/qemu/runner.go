@@ -930,17 +930,18 @@ func BuildArgsWithBoot(vm *model.VM, paths VMPaths, boot BootOptions, caps Capab
 		switch {
 		case vm.GPUAccel:
 			args = append(args,
+				"-vga", "none",
 				"-device", "virtio-gpu-gl-pci",
 				"-display", "egl-headless",
 			)
 		case isARM64:
 			args = append(args,
-				"-device", "virtio-gpu-pci",
+				"-device", "bochs-display",
 				"-display", "none",
 			)
 		default:
 			args = append(args,
-				"-device", "virtio-vga",
+				"-vga", "std",
 				"-display", "none",
 			)
 		}

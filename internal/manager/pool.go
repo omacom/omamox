@@ -1102,9 +1102,6 @@ func (m *Manager) validateCreateRequest(req model.CreateVMRequest) (validatedCre
 	}
 
 	gpuAccel := req.GPUAccel
-	if !gpuAccel && !headless && !windows && mode == model.ModeFull && m.ops.detect != nil && m.ops.detect().GPUAccelAvailable {
-		gpuAccel = true
-	}
 
 	autoStart := req.AutoStart || (!req.Ephemeral && defaults.DefaultAutoStart)
 

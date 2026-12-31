@@ -355,7 +355,7 @@ void DesktopItem::scheduleGliffUpgrade() {
 
 void DesktopItem::startGliff(bool silentUpgrade) {
     if (!silentUpgrade) {
-        setState(QStringLiteral("connecting"), QStringLiteral("Connecting via Gliff…"));
+        setState(QStringLiteral("connecting"), QStringLiteral("Connecting to screen…"));
     }
     const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
     const int w = width() >= 320 ? static_cast<int>(std::round(width() * dpr)) : 1280;
@@ -364,16 +364,13 @@ void DesktopItem::startGliff(bool silentUpgrade) {
 }
 
 void DesktopItem::startVnc(const QString& fallbackReason) {
-    const QString msg = fallbackReason.isEmpty()
-        ? QStringLiteral("Connecting via QEMU VNC…")
-        : QStringLiteral("Connecting via QEMU VNC (fallback)…");
-    setState(QStringLiteral("connecting"), msg);
+    setState(QStringLiteral("connecting"), QStringLiteral("Connecting to screen…"));
     if (!m_vncLocalSocket.isEmpty()) {
         m_vnc.startLocal(m_vncLocalSocket);
     } else if (!m_vncWsUrl.isEmpty()) {
         m_vnc.startWebSocket(m_vncWsUrl, m_vncToken);
     } else {
-        setState(QStringLiteral("error"), fallbackReason.isEmpty() ? QStringLiteral("VNC unavailable") : fallbackReason);
+        setState(QStringLiteral("error"), fallbackReason.isEmpty() ? QStringLiteral("Display unavailable") : fallbackReason);
     }
 }
 

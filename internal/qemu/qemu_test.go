@@ -1428,7 +1428,7 @@ func TestARM64AndGPUAccelArgsAndDetection(t *testing.T) {
 		"if=pflash,format=raw,readonly=on,file=/usr/share/edk2/aarch64/QEMU_EFI.fd",
 		"-device virtio-scsi-pci,id=scsi0",
 		"-device scsi-cd,bus=scsi0.0,drive=cdrom0",
-		"-device virtio-gpu-pci",
+		"-device bochs-display",
 		"-display none",
 		"-vnc unix:" + paths.VNCSock,
 		"-device qemu-xhci -device usb-tablet -device usb-kbd",
@@ -1437,7 +1437,7 @@ func TestARM64AndGPUAccelArgsAndDetection(t *testing.T) {
 			t.Fatalf("ARM64 BuildArgsWithBoot missing %q:\n%s", want, armArgs)
 		}
 	}
-	if strings.Contains(armArgs, "-boot order=dc") || strings.Contains(armArgs, "virtio-vga") {
+	if strings.Contains(armArgs, "-boot order=dc") || strings.Contains(armArgs, "-vga std") || strings.Contains(armArgs, "virtio-vga") {
 		t.Fatalf("ARM64 BuildArgsWithBoot must not include x86-only flags:\n%s", armArgs)
 	}
 
@@ -1451,6 +1451,7 @@ func TestARM64AndGPUAccelArgsAndDetection(t *testing.T) {
 	}
 	gpuArgs := strings.Join(BuildArgsWithBoot(gpuVM, paths, BootOptions{}, Capabilities{Arch: "amd64", KVM: true}), " ")
 	for _, want := range []string{
+		"-vga none",
 		"-device virtio-gpu-gl-pci",
 		"-display egl-headless",
 		"-vnc unix:" + paths.VNCSock,
@@ -1459,8 +1460,8 @@ func TestARM64AndGPUAccelArgsAndDetection(t *testing.T) {
 			t.Fatalf("GPUAccel BuildArgsWithBoot missing %q:\n%s", want, gpuArgs)
 		}
 	}
-	if strings.Contains(gpuArgs, "-display none") || strings.Contains(gpuArgs, "virtio-vga") {
-		t.Fatalf("GPUAccel BuildArgsWithBoot should replace virtio-vga / -display none:\n%s", gpuArgs)
+	if strings.Contains(gpuArgs, "-display none") || strings.Contains(gpuArgs, "-vga std") || strings.Contains(gpuArgs, "virtio-vga") {
+		t.Fatalf("GPUAccel BuildArgsWithBoot should replace -vga std / -display none:\n%s", gpuArgs)
 	}
 }
 
@@ -2256,13 +2257,13 @@ func TestHeadlessBuildArgsHardenedIsolationAndDNSDoctor(t *testing.T) {
 		}
 	}
 
-	// Non-headless launch fails fast when virtio-vga probe reported an error
+	// Non-headless launch fails fast when display device probe reported an error
 	_, err := LaunchWithBoot(&model.VM{Name: "gui1"}, paths, BootOptions{}, Capabilities{
 		QEMUBinary:     "/usr/bin/qemu-system-x86_64",
-		VirtioVGAError: "virtio-vga failed to load (signal: segmentation fault)",
+		VirtioVGAError: "VGA failed to load (signal: segmentation fault)",
 	})
-	if err == nil || !strings.Contains(err.Error(), "qemu-hw-display-virtio-gpu") || !strings.Contains(err.Error(), "--headless") {
-		t.Fatalf("expected actionable virtio-vga preflight error, got: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "qemu-full") || !strings.Contains(err.Error(), "--headless") {
+		t.Fatalf("expected actionable display preflight error, got: %v", err)
 	}
 
 	// Hardened transient service launch command

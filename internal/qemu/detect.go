@@ -465,9 +465,9 @@ func Doctor(dataDir string) []model.DoctorCheck {
 
 func displayDeviceNameForArch(arch string) string {
 	if normalizeArch(arch) == "arm64" {
-		return "virtio-gpu-pci"
+		return "bochs-display"
 	}
-	return "virtio-vga"
+	return "VGA"
 }
 
 // probeDisplayDevice verifies that QEMU's default display device module actually
@@ -504,9 +504,9 @@ func virtioVGADetail(c Capabilities, arch string) string {
 
 func virtioVGAFixHint(arch string) string {
 	if normalizeArch(arch) == "arm64" {
-		return "sudo pacman -S qemu-hw-display-virtio-gpu qemu-hw-display-virtio-gpu-pci (or pass --headless)"
+		return "sudo pacman -S qemu-full (or pass --headless)"
 	}
-	return "sudo pacman -S qemu-hw-display-virtio-vga qemu-hw-display-virtio-gpu qemu-hw-display-virtio-gpu-pci (or pass --headless)"
+	return "sudo pacman -S qemu-full (or pass --headless)"
 }
 
 // CheckIsolatedDNS verifies whether /etc/resolv.conf has at least one nameserver

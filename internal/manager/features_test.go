@@ -1184,7 +1184,8 @@ func TestAutoNameEphemeralAndAutoGPUForFullMode(t *testing.T) {
 		t.Fatalf("expected ErrInvalid for non-ephemeral empty name, got %v", err)
 	}
 
-	// 2. Full mode auto-enables GPUAccel only when caps.GPUAccelAvailable is true
+	// 2. GPUAccel is explicit opt-in only (not auto-enabled for full mode, since virtio-gpu-gl
+	// exposes a stray renderD128 node that breaks vkms software rendering under omarchy-cloud-headless)
 	vmFullNoCaps, err := m.CreateVM(model.CreateVMRequest{Name: "full-nocaps", Mode: model.ModeFull})
 	if err != nil {
 		t.Fatalf("CreateVM full-nocaps: %v", err)
@@ -1197,12 +1198,20 @@ func TestAutoNameEphemeralAndAutoGPUForFullMode(t *testing.T) {
 	env.gpuAccelAvailable = true
 	env.mu.Unlock()
 
-	vmFullAuto, err := m.CreateVM(model.CreateVMRequest{Name: "full-autogpu", Mode: model.ModeFull})
+	vmFullDefault, err := m.CreateVM(model.CreateVMRequest{Name: "full-default", Mode: model.ModeFull})
 	if err != nil {
-		t.Fatalf("CreateVM full-autogpu: %v", err)
+		t.Fatalf("CreateVM full-default: %v", err)
 	}
-	if !vmFullAuto.GPUAccel {
-		t.Fatalf("expected GPUAccel=true automatically for full mode when GPUAccelAvailable=true")
+	if vmFullDefault.GPUAccel {
+		t.Fatalf("expected GPUAccel=false by default for full mode unless explicitly requested")
+	}
+
+	vmFullExplicit, err := m.CreateVM(model.CreateVMRequest{Name: "full-gpu", Mode: model.ModeFull, GPUAccel: true})
+	if err != nil {
+		t.Fatalf("CreateVM full-gpu: %v", err)
+	}
+	if !vmFullExplicit.GPUAccel {
+		t.Fatalf("expected GPUAccel=true when explicitly requested")
 	}
 
 	vmTinyNoGPU, err := m.CreateVM(model.CreateVMRequest{Name: "tiny-nogpu", Mode: model.ModeTiny})

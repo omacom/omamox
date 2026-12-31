@@ -31,8 +31,8 @@ GliffClient::GliffClient(QObject* parent) : QObject(parent) {
     connect(&m_connectTimer, &QTimer::timeout, this, [this]() {
         if (!m_gotFirstFrame && m_proc) {
             const QString err = m_connected
-                ? QStringLiteral("Gliff timed out waiting for first frame")
-                : QStringLiteral("Gliff server unavailable");
+                ? QStringLiteral("Timed out waiting for first frame")
+                : QStringLiteral("Screen server unavailable");
             stop();
             emit failed(err);
         }
@@ -77,7 +77,7 @@ void GliffClient::start(const QString& program, const QStringList& args, int wid
     if (!m_proc->waitForStarted(2000)) {
         const QString msg = m_proc->errorString();
         stop();
-        emit failed(QStringLiteral("Failed to launch SSH for Gliff: %1").arg(msg));
+        emit failed(QStringLiteral("Failed to launch SSH: %1").arg(msg));
         return;
     }
 
@@ -297,7 +297,7 @@ void GliffClient::onReadyRead() {
 
         if (bodyLen > kMaxBodyLen || payloadLen > kMaxPayloadLen) {
             stop();
-            emit failed(QStringLiteral("Invalid Gliff wire frame"));
+            emit failed(QStringLiteral("Invalid video stream frame"));
             return;
         }
         const qsizetype total = 8 + static_cast<qsizetype>(bodyLen) + static_cast<qsizetype>(payloadLen);
@@ -327,7 +327,7 @@ void GliffClient::onFinished(int exitCode, QProcess::ExitStatus) {
     }
     stop();
     if (errText.isEmpty()) {
-        errText = QStringLiteral("Gliff exited (status %1)").arg(exitCode);
+        errText = QStringLiteral("Screen stream exited (status %1)").arg(exitCode);
     }
     emit failed(errText);
 }
@@ -369,7 +369,7 @@ void GliffClient::handleMessage(const QByteArray& cborBody, const QByteArray& pa
         handleCursorPos(fields);
         break;
     case 9: { // Error { code, message, version }
-        const QString msg = fields.size() >= 2 ? fields.at(1).toString() : QStringLiteral("Gliff server error");
+        const QString msg = fields.size() >= 2 ? fields.at(1).toString() : QStringLiteral("Screen stream error");
         stop();
         emit failed(msg);
         break;
@@ -537,9 +537,7 @@ void GliffClient::handleVideoFrame(const QCborArray& fields, const QByteArray& p
             m_connectTimer.stop();
             m_reportedWidth = img.width();
             m_reportedHeight = img.height();
-            const QString info = m_outputName.isEmpty()
-                ? QStringLiteral("Gliff · %1×%2").arg(img.width()).arg(img.height())
-                : QStringLiteral("Gliff (%1) · %2×%3").arg(m_outputName).arg(img.width()).arg(img.height());
+            const QString info = QStringLiteral("%1×%2").arg(img.width()).arg(img.height());
             emit connected(info);
         }
         emit frameReady(img);

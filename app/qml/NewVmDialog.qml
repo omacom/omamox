@@ -490,7 +490,7 @@ OmDialog {
 
                     OmCheckBox {
                         id: headlessCheck
-                        text: "Headless (no virtual display / VNC)"
+                        text: "Headless (no virtual display)"
                         enabled: dlg.selectedMode === "tiny"
                     }
 
