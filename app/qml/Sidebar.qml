@@ -11,54 +11,10 @@ Rectangle {
 
     color: Theme.surface
 
-    readonly property int poolTarget: App.pool.target || 0
-    readonly property int poolReady: App.pool.ready || 0
-    readonly property int poolWarming: App.pool.warming || 0
-    readonly property string poolError: App.pool.last_error || ""
-    readonly property color poolTone: poolReady > 0
-        ? Theme.green
-        : (poolWarming > 0 ? Theme.yellow : (poolTarget > 0 && poolError.length > 0 ? Theme.red : Theme.muted))
-
-    function resolvePoolImage() {
-        var cur = App.pool.image || ""
-        var bases = App.baseTemplates || []
-        for (var i = 0; i < bases.length; ++i) {
-            if (bases[i].name === cur) return cur
-        }
-        return bases.length > 0 ? bases[0].name : cur
-    }
-
-    function warmStandbyStatus() {
-        if (poolReady > 0) return poolTarget > 1 ? (poolReady + "/" + poolTarget + " ready") : "ready"
-        if (poolWarming > 0) return "warming…"
-        if (poolTarget > 0 && poolError.length > 0) return "error"
-        if (poolTarget > 0) return "on"
-        return "off"
-    }
-
-    function warmStandbyTip() {
-        if (poolTarget > 0 && poolError.length > 0) return "Warm standby error: " + poolError + " — click to turn off"
-        if (poolReady > 0) return poolReady + " pre-booted Tiny VM ready for instant launch — click to turn off"
-        if (poolWarming > 0) return "Pre-booting a Tiny VM in the background — click to turn off"
-        if (App.baseTemplates.length === 0) return "Pull a base template first to enable Warm Standby"
-        return "Keep 1 pre-booted Tiny VM paused in RAM for instant launches"
-    }
-
-    function toggleWarmStandby() {
-        if (!App.connected) return
-        if (poolTarget > 0) {
-            App.setPoolTarget(0, resolvePoolImage())
-        } else if (App.baseTemplates.length === 0) {
-            sidebar.sectionSelected("templates")
-        } else {
-            App.setPoolTarget(1, resolvePoolImage())
-        }
-    }
-
     function vmAddressHint(vm) {
         if (vm.tailscale_dns && vm.tailscale_dns.length > 0) return vm.tailscale_dns
         if (vm.tailscale_ip && vm.tailscale_ip.length > 0) return vm.tailscale_ip
-        if (vm.guest_ips && vm.guest_ips.length > 0) return vm.guest_ips[0]
+        if (vm.network_mode === "bridge" && vm.guest_ips && vm.guest_ips.length > 0) return vm.guest_ips[0]
         if (vm.ssh_port && vm.ssh_port > 0) return "127.0.0.1:" + vm.ssh_port
         return vm.state || ""
     }
@@ -164,15 +120,6 @@ Rectangle {
                         App.selectHost(App.hosts[idx].id)
                     }
                 }
-            }
-
-            OmButton {
-                glyph: "refresh"
-                variant: "ghost"
-                muted: true
-                compact: true
-                tip: "Refresh"
-                onClicked: App.refreshAll()
             }
 
             OmButton {
@@ -344,77 +291,11 @@ Rectangle {
 
         OmDivider { Layout.fillWidth: true }
 
-        // Navigation & Warm Standby
+        // Navigation
         ColumnLayout {
             Layout.fillWidth: true
             Layout.margins: 8
             spacing: 2
-
-            // Quiet 1-click Warm Standby indicator/toggle
-            Rectangle {
-                id: warmRow
-                visible: App.connected
-                Layout.fillWidth: true
-                implicitHeight: 30
-                radius: 6
-                color: Qt.alpha(Theme.foreground, warmMouse.containsMouse ? 0.05 : 0)
-
-                Behavior on color { ColorAnimation { duration: 100 } }
-
-                MouseArea {
-                    id: warmMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: sidebar.toggleWarmStandby()
-                }
-
-                OmToolTip {
-                    parent: warmRow
-                    visible: warmMouse.containsMouse
-                    text: sidebar.warmStandbyTip()
-                }
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    spacing: 8
-
-                    OmDot {
-                        implicitWidth: 6
-                        implicitHeight: 6
-                        tone: sidebar.poolTarget > 0 || sidebar.poolReady > 0 || sidebar.poolWarming > 0
-                            ? sidebar.poolTone
-                            : Qt.alpha(Theme.foreground, 0.28)
-
-                        SequentialAnimation on opacity {
-                            running: sidebar.poolWarming > 0
-                            loops: Animation.Infinite
-                            NumberAnimation { from: 1.0; to: 0.25; duration: 600; easing.type: Easing.InOutSine }
-                            NumberAnimation { from: 0.25; to: 1.0; duration: 600; easing.type: Easing.InOutSine }
-                        }
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: "Warm standby"
-                        font.family: Theme.uiFont
-                        font.pixelSize: 13
-                        color: sidebar.poolTarget > 0 || warmMouse.containsMouse
-                            ? Theme.foreground
-                            : Qt.alpha(Theme.foreground, 0.75)
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        text: sidebar.warmStandbyStatus()
-                        font.family: Theme.monoFont
-                        font.pixelSize: 11
-                        color: sidebar.poolTone
-                    }
-                }
-            }
 
             NavRow {
                 label: "Templates"

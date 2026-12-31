@@ -86,15 +86,6 @@ OmPage {
             enabled: !App.pullActive
             onClicked: App.pullImage("omarchy-cloud")
         }
-
-        OmButton {
-            text: "Refresh"
-            glyph: "refresh"
-            onClicked: {
-                App.refreshAll()
-                App.checkImageUpdate(true)
-            }
-        }
     }
 
     Rectangle {

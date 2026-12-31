@@ -9,10 +9,7 @@ Item {
     property var vm: App.selectedVm
     property int activeTab: 0 // 0=Terminal, 1=Desktop, 2=Snapshots, 3=Overview
     property bool agentDrawerOpen: false
-    property int nextTermTabId: 1
     property int currentTermIdx: -1
-    property int activeVmTabCount: 0
-    property var autoOpenedVms: ({})
     property string lastHostId: App.activeHostId
     property string connectedDesktopVm: ""
     property string lastVmName: ""
@@ -27,19 +24,37 @@ Item {
     readonly property bool isLocalHost: App.activeHost.isLocal === true
 
     ListModel {
-        id: termTabsModel
+        id: termVmsModel
     }
 
     function vmDisplayIp() {
         if (vm.tailscale_dns && vm.tailscale_dns.length > 0) return vm.tailscale_dns
         if (vm.tailscale_ip && vm.tailscale_ip.length > 0) return vm.tailscale_ip
-        if (vm.guest_ips && vm.guest_ips.length > 0) return vm.guest_ips[0]
+        if (vm.network_mode === "bridge" && vm.guest_ips && vm.guest_ips.length > 0) return vm.guest_ips[0]
         if (vm.ssh_port && vm.ssh_port > 0) return "127.0.0.1:" + vm.ssh_port
         return "no IP"
     }
 
     function currentTerm() {
-        return termRepeater.itemAt(currentTermIdx)
+        return currentTermIdx >= 0 ? termRepeater.itemAt(currentTermIdx) : null
+    }
+
+    function findTermIndex(name) {
+        if (!name) return -1
+        for (var i = 0; i < termVmsModel.count; ++i) {
+            if (termVmsModel.get(i).vmName === name) return i
+        }
+        return -1
+    }
+
+    function ensureTerminalForVm(name) {
+        if (!name) return
+        var idx = findTermIndex(name)
+        if (idx < 0) {
+            termVmsModel.append({ vmName: name })
+            idx = termVmsModel.count - 1
+        }
+        currentTermIdx = idx
     }
 
     function syncDesktopConnection(forceReconnect) {
@@ -63,65 +78,19 @@ Item {
         }
     }
 
-    function refreshActiveVmTabCount() {
-        var name = (vm && vm.name) ? vm.name : ""
-        var count = 0
-        var firstIdx = -1
-        for (var i = 0; i < termTabsModel.count; ++i) {
-            if (termTabsModel.get(i).vmName === name) {
-                if (firstIdx < 0) firstIdx = i
-                count++
-            }
-        }
-        activeVmTabCount = count
-        if (count === 0) {
-            currentTermIdx = -1
-        } else if (currentTermIdx < 0 || currentTermIdx >= termTabsModel.count || termTabsModel.get(currentTermIdx).vmName !== name) {
-            currentTermIdx = firstIdx
-        }
-    }
-
-    function addTerminalTab(mode) {
-        if (!vm || !vm.name) return
-        var id = nextTermTabId++
-        var label = mode === "serial" ? ("Serial #" + id) : ("SSH #" + id)
-        termTabsModel.append({ tabId: id, label: label, mode: mode, vmName: vm.name })
-        currentTermIdx = termTabsModel.count - 1
-        refreshActiveVmTabCount()
-    }
-
-    function closeTerminalTab(idx) {
-        if (idx < 0 || idx >= termTabsModel.count) return
-        var item = termRepeater.itemAt(idx)
-        if (item) item.stop()
-        termTabsModel.remove(idx)
-        if (currentTermIdx === idx) {
-            currentTermIdx = -1
-        } else if (currentTermIdx > idx) {
-            currentTermIdx--
-        }
-        refreshActiveVmTabCount()
-    }
-
-    function closeTabsForVm(targetName) {
-        for (var i = termTabsModel.count - 1; i >= 0; --i) {
-            if (!targetName || termTabsModel.get(i).vmName === targetName) {
+    function closeTerminalForVm(targetName) {
+        for (var i = termVmsModel.count - 1; i >= 0; --i) {
+            if (!targetName || termVmsModel.get(i).vmName === targetName) {
                 var item = termRepeater.itemAt(i)
                 if (item) item.stop()
-                termTabsModel.remove(i)
+                termVmsModel.remove(i)
             }
-        }
-        if (!targetName) {
-            autoOpenedVms = ({})
-        } else {
-            delete autoOpenedVms[targetName]
         }
         if (!targetName || connectedDesktopVm === targetName) {
             connectedDesktopVm = ""
             desktopView.stop()
         }
-        currentTermIdx = -1
-        refreshActiveVmTabCount()
+        currentTermIdx = findTermIndex((vm && vm.name) ? vm.name : "")
     }
 
     function applyStartupTab() {
@@ -155,6 +124,33 @@ Item {
         }
     }
 
+    Shortcut {
+        sequences: ["Ctrl+Shift+S"]
+        enabled: root.visible && Boolean(vm && vm.name)
+        onActivated: {
+            root.activeTab = 2
+            App.refreshSnapshots(vm.name)
+        }
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+Shift+I"]
+        enabled: root.visible && Boolean(vm && vm.name)
+        onActivated: root.activeTab = 3
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+Shift+P"]
+        enabled: root.visible && root.isRunning && Boolean(vm && vm.name)
+        onActivated: App.takeScreenshot(vm.name)
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+Shift+R"]
+        enabled: root.visible && root.isRunning && Boolean(vm && vm.name)
+        onActivated: App.toggleRecording(vm.name)
+    }
+
     Connections {
         target: App
         function onSelectedVmChanged() {
@@ -170,14 +166,15 @@ Item {
 
             syncAgentVm()
             applyStartupTab()
-            refreshActiveVmTabCount()
-            if (vm && vm.name && vm.state === "running" && activeVmTabCount === 0 && !autoOpenedVms[vm.name]) {
-                autoOpenedVms[vm.name] = true
-                addTerminalTab("ssh")
-            } else if ((becameRunning || restarted) && activeVmTabCount > 0) {
-                var t = currentTerm()
-                if (t && !t.running) {
-                    t.reconnect()
+            currentTermIdx = findTermIndex(name)
+            if (name.length > 0 && isRunning) {
+                if (currentTermIdx < 0) {
+                    ensureTerminalForVm(name)
+                } else if (becameRunning || restarted) {
+                    var t = currentTerm()
+                    if (t && !t.running) {
+                        t.reconnect()
+                    }
                 }
             }
             syncDesktopConnection(becameRunning || restarted)
@@ -186,14 +183,14 @@ Item {
             applyStartupTab()
         }
         function onVmDeleted(name) {
-            closeTabsForVm(name)
+            closeTerminalForVm(name)
             AgentChat.clearSessionForVm(name)
         }
         function onHostsChanged() {
             syncAgentVm()
             if (lastHostId !== App.activeHostId) {
                 lastHostId = App.activeHostId
-                closeTabsForVm("")
+                closeTerminalForVm("")
             }
         }
     }
@@ -441,6 +438,7 @@ Item {
 
                         OmMenuItem {
                             text: App.snapshots.length > 0 ? ("Snapshots (" + App.snapshots.length + ")") : "Snapshots"
+                            shortcut: "Ctrl+Shift+S"
                             onTriggered: {
                                 root.activeTab = 2
                                 if (vm && vm.name) App.refreshSnapshots(vm.name)
@@ -448,14 +446,23 @@ Item {
                         }
                         OmMenuItem {
                             text: "Overview"
+                            shortcut: "Ctrl+Shift+I"
                             onTriggered: root.activeTab = 3
                         }
                         OmMenuSeparator {}
                         OmMenuItem {
-                            text: "Open in Gliff Window"
+                            text: "Take Screenshot"
+                            shortcut: "Ctrl+Shift+P"
                             enabled: root.isRunning
-                            onTriggered: App.launchControl(vm.name, false)
+                            onTriggered: App.takeScreenshot(vm.name)
                         }
+                        OmMenuItem {
+                            text: App.recording ? "Stop Recording" : "Record Video"
+                            shortcut: "Ctrl+Shift+R"
+                            enabled: root.isRunning
+                            onTriggered: App.toggleRecording(vm.name)
+                        }
+                        OmMenuSeparator {}
                         OmMenuItem {
                             text: "Restart"
                             enabled: root.isRunning
@@ -465,16 +472,6 @@ Item {
                             text: root.isPaused ? "Resume" : "Pause"
                             enabled: root.isRunning || root.isPaused
                             onTriggered: root.isPaused ? App.resumeVm(vm.name) : App.pauseVm(vm.name)
-                        }
-                        OmMenuItem {
-                            text: App.recording ? "Stop Recording" : "Record Video"
-                            enabled: root.isRunning
-                            onTriggered: App.toggleRecording(vm.name)
-                        }
-                        OmMenuItem {
-                            text: "Take Screenshot"
-                            enabled: root.isRunning
-                            onTriggered: App.takeScreenshot(vm.name)
                         }
                         OmMenuItem {
                             text: "Save as Template…"
@@ -507,222 +504,110 @@ Item {
                 Layout.fillHeight: true
                 currentIndex: root.activeTab
 
-            // TAB 0: Native Embedded Terminal (libghostty-vt + PTY)
-            ColumnLayout {
-                spacing: 0
-
+            // TAB 0: Native Embedded Terminal (libghostty-vt + PTY, auto-falls back to Serial if SSH can't connect)
+            Item {
                 Item {
-                    Layout.fillWidth: true
-                    implicitHeight: 32
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.topMargin: 6
+                    visible: root.currentTermIdx >= 0
 
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
-                        spacing: 2
+                    Repeater {
+                        id: termRepeater
+                        model: termVmsModel
+                        delegate: TerminalView {
+                            id: termView
+                            required property int index
+                            required property string vmName
 
-                        Repeater {
-                            model: termTabsModel
-                            delegate: Rectangle {
-                                required property int index
-                                required property string label
-                                required property string vmName
-                                readonly property bool current: root.currentTermIdx === index
+                            property string activeMode: "ssh"
+                            property double sessionStartedAt: 0
 
-                                visible: vmName === (root.vm.name || "")
-                                implicitWidth: termTabRow.implicitWidth + 12
-                                implicitHeight: 22
-                                radius: 5
-                                color: Qt.alpha(Theme.foreground, current ? 0.08 : (tabSelectArea.containsMouse ? 0.04 : 0))
+                            anchors.fill: parent
+                            visible: index === root.currentTermIdx && vmName === (root.vm.name || "")
 
-                                MouseArea {
-                                    id: tabSelectArea
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    onClicked: {
-                                        root.currentTermIdx = index
-                                        var t = termRepeater.itemAt(index)
-                                        if (t) t.forceActiveFocus()
-                                    }
+                            fontFamily: Theme.monoFont
+                            fontSize: 13
+                            backgroundColor: Theme.background
+                            foregroundColor: Theme.foreground
+                            cursorColor: Theme.accent
+                            selectionColor: Qt.alpha(Theme.accent, 0.35)
+                            ansiPalette: Theme.ansiPalette
+
+                            function connectSerial(reason) {
+                                activeMode = "serial"
+                                var serialSpec = App.terminalCommand(vmName, "serial")
+                                if (serialSpec.error && serialSpec.error.length > 0) {
+                                    writeStatusLine("\r\n\x1b[1;33m● " + serialSpec.error + "\x1b[0m")
+                                    return
                                 }
-
-                                RowLayout {
-                                    id: termTabRow
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    x: 8
-                                    spacing: 2
-
-                                    Text {
-                                        text: label
-                                        font.family: Theme.monoFont
-                                        font.pixelSize: 11
-                                        color: current ? Theme.foreground : Theme.muted
-                                    }
-
-                                    OmIcon {
-                                        name: "close"
-                                        size: 12
-                                        opacity: current || tabSelectArea.containsMouse || closeTabArea.containsMouse ? 1 : 0
-                                        color: closeTabArea.containsMouse ? Theme.foreground : Theme.muted
-
-                                        MouseArea {
-                                            id: closeTabArea
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            onClicked: root.closeTerminalTab(index)
-                                        }
-                                    }
+                                if (reason && reason.length > 0) {
+                                    writeStatusLine("\r\n\x1b[2m" + reason + "\x1b[0m\r\n")
+                                }
+                                sessionStartedAt = Date.now()
+                                start(serialSpec.program, serialSpec.args)
+                                if (root.activeTab === 0 && visible) {
+                                    forceActiveFocus()
                                 }
                             }
-                        }
 
-                        OmButton {
-                            implicitHeight: 22
-                            glyph: "plus"
-                            variant: "ghost"
-                            muted: true
-                            tip: "New SSH session"
-                            onClicked: root.addTerminalTab("ssh")
-                        }
+                            function reconnect() {
+                                activeMode = "ssh"
+                                var spec = App.terminalCommand(vmName, "ssh")
+                                if (spec.error && spec.error.length > 0) {
+                                    clear()
+                                    connectSerial(spec.error + " — falling back to serial console…")
+                                    return
+                                }
+                                sessionStartedAt = Date.now()
+                                start(spec.program, spec.args)
+                                if (root.activeTab === 0 && visible) {
+                                    forceActiveFocus()
+                                }
+                            }
 
-                        Item { Layout.fillWidth: true }
+                            Component.onCompleted: reconnect()
+                            onReconnectRequested: reconnect()
+                            onSessionExited: function(code) {
+                                var elapsed = Date.now() - sessionStartedAt
+                                var sshConnectFailed = activeMode === "ssh"
+                                    && root.isRunning
+                                    && vmName === (root.vm.name || "")
+                                    && (code === 255 || (code !== 0 && (elapsed < 5000 || elapsed >= 58000)))
+                                if (sshConnectFailed) {
+                                    connectSerial("SSH unavailable — falling back to serial console…")
+                                    return
+                                }
+                                writeStatusLine("\r\n\x1b[2m[Session exited with status " + code + " — press Enter to reconnect]\x1b[0m")
+                            }
 
-                        OmButton {
-                            implicitHeight: 22
-                            text: "Serial"
-                            variant: "ghost"
-                            muted: true
-                            compact: true
-                            tip: "Open serial console"
-                            onClicked: root.addTerminalTab("serial")
-                        }
-
-                        OmButton {
-                            implicitHeight: 22
-                            text: "Reconnect"
-                            variant: "ghost"
-                            muted: true
-                            compact: true
-                            enabled: root.activeVmTabCount > 0
-                            onClicked: if (root.currentTerm()) root.currentTerm().reconnect()
-                        }
-
-                        OmButton {
-                            implicitHeight: 22
-                            text: "A−"
-                            variant: "ghost"
-                            muted: true
-                            compact: true
-                            enabled: root.activeVmTabCount > 0
-                            tip: "Smaller text"
-                            onClicked: if (root.currentTerm()) root.currentTerm().zoomOut()
-                        }
-
-                        OmButton {
-                            implicitHeight: 22
-                            text: "A+"
-                            variant: "ghost"
-                            muted: true
-                            compact: true
-                            enabled: root.activeVmTabCount > 0
-                            tip: "Larger text"
-                            onClicked: if (root.currentTerm()) root.currentTerm().zoomIn()
+                            TapHandler {
+                                acceptedButtons: Qt.RightButton
+                                onTapped: function(point) { termMenu.popup(termView, point.position) }
+                            }
                         }
                     }
                 }
 
-                Item {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
+                ColumnLayout {
+                    anchors.centerIn: parent
+                    spacing: 16
+                    visible: root.currentTermIdx < 0
 
-                    Item {
-                        anchors.fill: parent
-                        anchors.leftMargin: 10
-                        visible: root.activeVmTabCount > 0
-
-                        Repeater {
-                            id: termRepeater
-                            model: termTabsModel
-                            delegate: TerminalView {
-                                id: termView
-                                required property int index
-                                required property string mode
-                                required property string vmName
-
-                                anchors.fill: parent
-                                visible: index === root.currentTermIdx && vmName === (root.vm.name || "")
-
-                                fontFamily: Theme.monoFont
-                                fontSize: 13
-                                backgroundColor: Theme.background
-                                foregroundColor: Theme.foreground
-                                cursorColor: Theme.accent
-                                selectionColor: Qt.alpha(Theme.accent, 0.35)
-                                ansiPalette: Theme.ansiPalette
-
-                                function reconnect() {
-                                    var spec = App.terminalCommand(vmName, mode)
-                                    if (spec.error && spec.error.length > 0) {
-                                        clear()
-                                        writeStatusLine("\x1b[1;33m● " + spec.error + "\x1b[0m")
-                                        return
-                                    }
-                                    start(spec.program, spec.args)
-                                    if (root.activeTab === 0 && visible) {
-                                        forceActiveFocus()
-                                    }
-                                }
-
-                                Component.onCompleted: reconnect()
-                                onReconnectRequested: reconnect()
-                                onSessionExited: function(code) {
-                                    writeStatusLine("\r\n\x1b[2m[Session exited with status " + code + " — press Enter or click Reconnect]\x1b[0m")
-                                }
-
-                                TapHandler {
-                                    acceptedButtons: Qt.RightButton
-                                    onTapped: function(point) { termMenu.popup(termView, point.position) }
-                                }
-                            }
-                        }
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: (vm.name || "") + " is " + (vm.state || "stopped")
+                        font.family: Theme.uiFont
+                        font.pixelSize: 14
+                        color: Theme.muted
                     }
 
-                    ColumnLayout {
-                        anchors.centerIn: parent
-                        spacing: 16
-                        visible: root.activeVmTabCount === 0
-
-                        Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: vm.state === "running"
-                                ? "No terminal session open"
-                                : ((vm.name || "") + " is " + (vm.state || "stopped"))
-                            font.family: Theme.uiFont
-                            font.pixelSize: 14
-                            color: Theme.muted
-                        }
-
-                        RowLayout {
-                            Layout.alignment: Qt.AlignHCenter
-                            spacing: 8
-
-                            OmButton {
-                                visible: !root.isRunning
-                                text: "Start Instance"
-                                variant: "primary"
-                                onClicked: App.startVm(vm.name)
-                            }
-
-                            OmButton {
-                                text: "Open SSH Terminal"
-                                onClicked: root.addTerminalTab("ssh")
-                            }
-
-                            OmButton {
-                                text: "Serial Console"
-                                onClicked: root.addTerminalTab("serial")
-                            }
-                        }
+                    OmButton {
+                        Layout.alignment: Qt.AlignHCenter
+                        visible: !root.isRunning
+                        text: "Start Instance"
+                        variant: "primary"
+                        onClicked: App.startVm(vm.name)
                     }
                 }
             }
@@ -875,90 +760,192 @@ Item {
 
             // TAB 2: Snapshots (opened from ⋯ menu)
             OmPage {
-                OmSectionHeader {
-                    title: "Snapshots"
-                    description: "Capture disk and RAM state before risky changes, then roll back instantly."
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 16
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Snapshots"
+                            font.family: Theme.uiFont
+                            font.pixelSize: 20
+                            font.weight: Font.DemiBold
+                            color: Theme.foreground
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Point-in-time checkpoints for " + (vm.name || "this instance") + " you can roll back to anytime."
+                            font.family: Theme.uiFont
+                            font.pixelSize: 13
+                            color: Theme.muted
+                            elide: Text.ElideRight
+                        }
+                    }
 
                     OmButton {
                         visible: (App.defaults.snapshot_keep || 0) > 0 && App.snapshots.length > (App.defaults.snapshot_keep || 0)
                         text: "Prune to " + App.defaults.snapshot_keep
                         variant: "ghost"
-                        compact: true
                         onClicked: App.pruneSnapshots(vm.name, App.defaults.snapshot_keep)
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.topMargin: 12
-                    Layout.bottomMargin: 12
-                    spacing: 8
-
-                    OmTextField {
-                        id: snapNameInput
-                        Layout.fillWidth: true
-                        placeholderText: "Snapshot name (optional, timestamped if blank)"
-                        onAccepted: createSnapshotButton.clicked()
-                    }
-
-                    OmCheckBox {
-                        id: snapDiskOnlyCheck
-                        text: "Disk only"
-                        checked: vm.headless === true
                     }
 
                     OmButton {
-                        id: createSnapshotButton
-                        text: "Create Snapshot"
-                        onClicked: {
-                            App.createSnapshot(vm.name, snapNameInput.text, snapDiskOnlyCheck.checked, App.defaults.snapshot_keep || 0)
-                            snapNameInput.text = ""
-                        }
+                        text: "Take Snapshot"
+                        variant: "primary"
+                        onClicked: takeSnapshotDialog.openForVm()
                     }
                 }
 
-                OmDivider { Layout.fillWidth: true }
-
-                Repeater {
-                    model: App.snapshots
-                    delegate: OmListRow {
-                        required property var modelData
-
-                        title: modelData.name || ""
-                        monoTitle: true
-                        tag: modelData.has_ram ? "RAM + disk" : "disk"
-                        detail: {
-                            var parts = []
-                            if (modelData.created_at) parts.push(String(modelData.created_at).slice(0, 19).replace("T", " "))
-                            if (modelData.vm_size) parts.push(modelData.vm_size)
-                            return parts.join(" · ")
-                        }
-
-                        OmButton {
-                            text: "Restore"
-                            compact: true
-                            onClicked: App.restoreSnapshot(vm.name, modelData.name)
-                        }
-
-                        OmButton {
-                            text: "Delete"
-                            variant: "ghost"
-                            destructive: true
-                            compact: true
-                            onClicked: App.deleteSnapshot(vm.name, modelData.name)
-                        }
-                    }
-                }
-
-                Text {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    Layout.topMargin: 40
+                    Layout.topMargin: 32
+                    visible: App.snapshots.length > 0
+                    spacing: 0
+
+                    OmSectionHeader { title: "Saved Checkpoints" }
+
+                    Repeater {
+                        model: App.snapshots
+                        delegate: OmListRow {
+                            required property var modelData
+
+                            title: modelData.name || ""
+                            monoTitle: true
+                            tag: modelData.has_ram ? "Live" : "Disk"
+                            tagTone: modelData.has_ram ? Theme.accent : Theme.muted
+                            detail: {
+                                var parts = []
+                                if (modelData.created_at) parts.push(String(modelData.created_at).slice(0, 19).replace("T", " "))
+                                if (modelData.vm_size) parts.push(modelData.vm_size)
+                                return parts.join(" · ")
+                            }
+
+                            OmButton {
+                                text: "Restore"
+                                compact: true
+                                onClicked: App.restoreSnapshot(vm.name, modelData.name)
+                            }
+
+                            OmButton {
+                                text: "Delete"
+                                variant: "ghost"
+                                destructive: true
+                                compact: true
+                                onClicked: App.deleteSnapshot(vm.name, modelData.name)
+                            }
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: 32
                     visible: App.snapshots.length === 0
-                    text: "No snapshots yet"
-                    horizontalAlignment: Text.AlignHCenter
-                    font.family: Theme.uiFont
-                    font.pixelSize: 13
-                    color: Theme.muted
+                    spacing: 12
+
+                    OmDivider { Layout.fillWidth: true }
+
+                    Text {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 36
+                        text: "No snapshots yet"
+                        horizontalAlignment: Text.AlignHCenter
+                        font.family: Theme.uiFont
+                        font.pixelSize: 14
+                        color: Theme.foreground
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Capture a checkpoint before upgrades or risky experiments, then restore in seconds."
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        font.family: Theme.uiFont
+                        font.pixelSize: 13
+                        color: Theme.muted
+                    }
+
+                    OmButton {
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.topMargin: 6
+                        text: "Take Snapshot"
+                        variant: "primary"
+                        onClicked: takeSnapshotDialog.openForVm()
+                    }
+                }
+
+                OmDialog {
+                    id: takeSnapshotDialog
+
+                    property string captureMode: "live" // "live" | "disk"
+
+                    function openForVm() {
+                        snapNameInput.text = ""
+                        captureMode = (root.isRunning && vm.headless !== true) ? "live" : "disk"
+                        open()
+                        snapNameInput.forceActiveFocus()
+                    }
+
+                    width: 420
+                    title: "Take Snapshot"
+                    description: "Save a checkpoint of " + (vm.name || "this instance") + "."
+
+                    onAccepted: {
+                        var diskOnly = !root.isRunning || captureMode === "disk"
+                        App.createSnapshot(vm.name, snapNameInput.text.trim(), diskOnly, App.defaults.snapshot_keep || 0)
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 16
+
+                        OmField {
+                            label: "Name"
+
+                            OmTextField {
+                                id: snapNameInput
+                                Layout.fillWidth: true
+                                placeholderText: "Timestamped automatically if blank"
+                                onAccepted: takeSnapshotDialog.accept()
+                            }
+                        }
+
+                        OmField {
+                            visible: root.isRunning
+                            label: "Capture"
+                            hint: takeSnapshotDialog.captureMode === "live"
+                                ? "Saves memory & disk — resumes right where you left off"
+                                : "Quiesced disk only — smaller, boots fresh on restore"
+
+                            OmSegmentedControl {
+                                Layout.fillWidth: true
+                                fill: true
+                                model: [
+                                    { value: "live", label: "Memory & disk" },
+                                    { value: "disk", label: "Disk only" }
+                                ]
+                                value: takeSnapshotDialog.captureMode
+                                onActivated: function(mode) { takeSnapshotDialog.captureMode = mode }
+                            }
+                        }
+                    }
+
+                    actions: [
+                        OmButton {
+                            text: "Cancel"
+                            onClicked: takeSnapshotDialog.reject()
+                        },
+                        OmButton {
+                            text: "Take Snapshot"
+                            variant: "primary"
+                            onClicked: takeSnapshotDialog.accept()
+                        }
+                    ]
                 }
             }
 

@@ -17,6 +17,8 @@ ComboBox {
 
     contentItem: Text {
         leftPadding: control.flat ? 6 : 10
+        topPadding: 0
+        bottomPadding: 0
         text: control.count > 0 ? control.displayText : control.placeholder
         font.family: control.font.family
         font.pixelSize: control.font.pixelSize
@@ -48,6 +50,10 @@ ComboBox {
         y: control.height + 4
         width: Math.max(control.width, 200)
         padding: 5
+        topInset: 0
+        bottomInset: 0
+        leftInset: 0
+        rightInset: 0
         margins: 8
         onAboutToShow: if (control.count === 0) close()
 
@@ -68,9 +74,17 @@ ComboBox {
         required property int index
 
         width: ListView.view ? ListView.view.width : control.width
+        implicitHeight: 30
         height: 30
+        padding: 0
+        topPadding: 0
+        bottomPadding: 0
         leftPadding: 10
-        rightPadding: 8
+        rightPadding: 10
+        topInset: 0
+        bottomInset: 0
+        leftInset: 0
+        rightInset: 0
         highlighted: control.highlightedIndex === index
 
         contentItem: RowLayout {
@@ -78,24 +92,29 @@ ComboBox {
 
             Text {
                 Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
                 text: option.modelData[control.textRole] || ""
                 font.family: Theme.uiFont
                 font.pixelSize: 13
                 color: Theme.foreground
+                verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
             }
 
             Text {
                 Layout.maximumWidth: option.width * 0.6
+                Layout.alignment: Qt.AlignVCenter
                 visible: text.length > 0
                 text: control.detailFor ? control.detailFor(option.modelData) : ""
                 font.family: Theme.uiFont
                 font.pixelSize: 12
                 color: Theme.muted
+                verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
             }
 
             OmIcon {
+                Layout.alignment: Qt.AlignVCenter
                 opacity: control.currentIndex === option.index ? 1 : 0
                 name: "check"
                 color: Theme.accent

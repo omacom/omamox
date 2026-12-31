@@ -305,10 +305,14 @@ OmPage {
         description: "Keep a pre-booted Tiny VM paused in memory for sub-second launches."
 
         Text {
-            text: root.poolTarget > 0 ? ((App.pool.ready || 0) + " of " + root.poolTarget + " ready") : "Off"
+            text: (App.pool.ready || 0) > 0
+                ? ((App.pool.ready || 0) + " of " + root.poolTarget + " ready")
+                : ((App.pool.warming || 0) > 0 ? "Warming…" : (root.poolTarget > 0 ? "On" : "Off"))
             font.family: Theme.uiFont
             font.pixelSize: 12
-            color: (App.pool.ready || 0) > 0 ? Theme.green : Theme.muted
+            color: (App.pool.ready || 0) > 0
+                ? Theme.green
+                : ((App.pool.warming || 0) > 0 ? Theme.yellow : Theme.muted)
         }
 
         OmButton {

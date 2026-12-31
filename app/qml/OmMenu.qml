@@ -5,7 +5,7 @@ Menu {
     padding: 5
     margins: 8
 
-    background: OmSurface { implicitWidth: 200 }
+    background: OmSurface { implicitWidth: 236 }
 
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 90 }
