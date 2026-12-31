@@ -949,9 +949,8 @@ Item {
                         label: "Disk"
                         value: (vm.disk_gb || 0) + " GB" + (vm.disk_actual_bytes ? (" (" + App.formatBytes(vm.disk_actual_bytes) + " used)") : "")
                     }
-                    KeyValue { label: "Firmware"; value: vm.uefi ? "UEFI (OVMF)" : "BIOS" }
                     KeyValue { label: "Username"; value: vm.username || "omarchy" }
-                    KeyValue { label: "Network"; value: (vm.network_mode || "user") + (vm.ssh_port ? (" · port " + vm.ssh_port) : "") }
+                    KeyValue { label: "Network"; value: vm.network_mode === "bridge" ? "Bridge" : "Local" }
                     KeyValue {
                         label: "Isolation"
                         value: {
@@ -959,11 +958,20 @@ Item {
                             if (vm.isolate_network === true) flags.push("isolated network")
                             if (vm.pure_tailscale_ssh === true) flags.push("pure Tailscale SSH")
                             if (vm.tailscale_accept_routes === false) flags.push("no accept routes")
-                            return flags.length > 0 ? flags.join(" · ") : "—"
+                            return flags.join(" · ")
                         }
+                        visible: value.length > 0
                     }
-                    KeyValue { label: "Tailscale DNS"; value: vm.tailscale_dns || "—" }
-                    KeyValue { label: "Tailscale IP"; value: vm.tailscale_ip || "—" }
+                    KeyValue {
+                        label: "Tailscale DNS"
+                        value: vm.tailscale_dns || ""
+                        visible: value.length > 0
+                    }
+                    KeyValue {
+                        label: "Tailscale IP"
+                        value: vm.tailscale_ip || ""
+                        visible: value.length > 0
+                    }
                 }
 
                 OmSectionHeader {

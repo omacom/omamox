@@ -8,11 +8,8 @@ OmDialog {
     property string sourceKind: "base" // "base" | "iso"
     property string selectedMode: "tiny" // "tiny" | "full"
     property string selectedPreset: "small"
-    property string selectedRecipeName: ""
-    property var selectedRecipePorts: []
     property bool advancedExpanded: false
 
-    readonly property bool disposableMode: App.altHeld
     readonly property var sources: sourceKind === "iso" ? App.installerIsos : App.baseTemplates
     readonly property bool hasSelectedSource: sources.length > 0 && sourceCombo.currentIndex >= 0 && sourceCombo.currentIndex < sources.length
     readonly property bool hasHostSizingDefault: (App.defaults.default_vcpus || 0) > 0
@@ -35,48 +32,12 @@ OmDialog {
         return ""
     }
 
-    function applyRecipe(recipe) {
-        if (selectedRecipeName === recipe.name) {
-            selectedRecipeName = ""
-            selectedRecipePorts = []
-            cloudInitArea.text = App.defaults.default_cloud_init || ""
-            return
-        }
-        selectedRecipeName = recipe.name || ""
-        selectedRecipePorts = recipe.ports || []
-        if (recipe.name && recipe.name.length > 0) {
-            nameField.text = recipe.name
-        }
-        if (recipe.preset && recipe.preset.length > 0) {
-            selectedPreset = recipe.preset
-        }
-        if (recipe.mode && (recipe.mode === "tiny" || recipe.mode === "full")) {
-            selectedMode = recipe.mode
-        }
-        if (recipe.image && recipe.image.length > 0) {
-            sourceKind = "base"
-            var list = App.baseTemplates
-            for (var i = 0; i < list.length; ++i) {
-                if (list[i].name === recipe.image) {
-                    sourceCombo.currentIndex = i
-                    break
-                }
-            }
-        }
-        if (recipe.cloud_init && recipe.cloud_init.length > 0) {
-            cloudInitArea.text = recipe.cloud_init
-            advancedExpanded = true
-        }
-    }
-
     function openWithDefaults(preselectedImage, preselectedKind) {
         nameField.text = ""
         userField.text = "omarchy"
         passField.text = ""
-        uefiCheck.checked = true
         advancedExpanded = (preselectedKind === "iso")
-        selectedRecipeName = ""
-        selectedRecipePorts = []
+        disposableCheck.checked = false
 
         isolateCheck.checked = App.defaults.isolate_network === true
         pureTsCheck.checked = App.defaults.pure_tailscale_ssh === true
@@ -101,37 +62,6 @@ OmDialog {
         App.refreshImages()
         open()
         nameField.forceActiveFocus()
-    }
-
-    component RecipeChip: Button {
-        id: chip
-
-        property bool active: false
-
-        implicitHeight: 26
-        horizontalPadding: 11
-        verticalPadding: 0
-        font.family: Theme.uiFont
-        font.pixelSize: 12
-        hoverEnabled: true
-
-        contentItem: Text {
-            text: chip.text
-            font: chip.font
-            color: Theme.foreground
-            verticalAlignment: Text.AlignVCenter
-        }
-
-        background: Rectangle {
-            radius: height / 2
-            color: chip.active ? Qt.alpha(Theme.accent, 0.12)
-                               : Qt.alpha(Theme.foreground, chip.down ? 0.12 : (chip.hovered ? 0.09 : 0.05))
-            border.width: 1
-            border.color: chip.active || chip.visualFocus ? Qt.alpha(Theme.accent, 0.7) : Theme.border
-
-            Behavior on color { ColorAnimation { duration: 100 } }
-            Behavior on border.color { ColorAnimation { duration: 100 } }
-        }
     }
 
     width: Math.min(520, parent ? parent.width - 48 : 520)
@@ -162,18 +92,17 @@ OmDialog {
             sourceKind: sourceKind,
             mode: selectedMode,
             preset: selectedPreset,
-            uefi: uefiCheck.checked,
+            uefi: true,
             username: userField.text.trim(),
             password: passField.text,
-            ephemeral: dlg.disposableMode,
+            ephemeral: disposableCheck.checked,
             startNow: true,
             isolateNetwork: isolateCheck.checked,
             pureTailscaleSsh: pureTsCheck.checked,
             tailscaleAcceptRoutes: !noAcceptRoutesCheck.checked,
             headless: selectedMode === "tiny" && headlessCheck.checked,
             tailscaleAuthKey: tsKeyField.text.trim(),
-            cloudInit: cloudInitArea.text,
-            portForwards: selectedRecipePorts
+            cloudInit: cloudInitArea.text
         }
         if (sourceKind === "iso") {
             params.iso = chosen
@@ -291,7 +220,7 @@ OmDialog {
                 OmTextField {
                     id: nameField
                     Layout.fillWidth: true
-                    placeholderText: dlg.disposableMode ? "Auto-generated (scratch-xxxx)" : "e.g. devbox-1"
+                    placeholderText: disposableCheck.checked ? "Auto-generated (scratch-xxxx)" : "e.g. devbox-1"
                     onAccepted: dlg.accept()
                 }
             }
@@ -343,7 +272,7 @@ OmDialog {
 
             OmDivider { Layout.fillWidth: true }
 
-            // Collapsible Advanced section (Source, Recipes, Credentials, UEFI, Isolation, Tailscale, Cloud-init)
+            // Collapsible Advanced section (Source, Credentials, Options, Tailscale, Cloud-init)
             Item {
                 Layout.fillWidth: true
                 implicitHeight: 20
@@ -421,32 +350,6 @@ OmDialog {
                     }
                 }
 
-                OmField {
-                    visible: App.recipes.length > 0
-                    label: "Recipes"
-
-                    Flow {
-                        Layout.fillWidth: true
-                        spacing: 6
-
-                        Repeater {
-                            model: App.recipes
-                            delegate: RecipeChip {
-                                required property var modelData
-
-                                text: modelData.title || modelData.name || ""
-                                active: dlg.selectedRecipeName === modelData.name
-                                onClicked: dlg.applyRecipe(modelData)
-
-                                OmToolTip {
-                                    visible: parent.hovered && text.length > 0
-                                    text: modelData.description || ""
-                                }
-                            }
-                        }
-                    }
-                }
-
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 10
@@ -483,9 +386,8 @@ OmDialog {
                     spacing: 2
 
                     OmCheckBox {
-                        id: uefiCheck
-                        text: "UEFI firmware (OVMF)"
-                        checked: true
+                        id: disposableCheck
+                        text: "Disposable (auto-delete when stopped)"
                     }
 
                     OmCheckBox {
@@ -550,12 +452,10 @@ OmDialog {
             onClicked: dlg.reject()
         },
         OmButton {
-            text: dlg.disposableMode ? "Launch Disposable VM" : "Launch VM"
+            text: "Launch VM"
             variant: "primary"
             enabled: dlg.hasSelectedSource
-            tip: dlg.hasSelectedSource
-                ? "Hold Alt to launch a disposable scratch VM"
-                : "Pull a base image first before launching a VM"
+            tip: dlg.hasSelectedSource ? "" : "Pull a base image first before launching a VM"
             onClicked: dlg.accept()
         }
     ]
