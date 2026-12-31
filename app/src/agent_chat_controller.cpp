@@ -1,16 +1,25 @@
 #include "agent_chat_controller.h"
 
+#include <QColor>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFont>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcessEnvironment>
+#include <QQuickTextDocument>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTemporaryFile>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextDocument>
+#include <QTextFrame>
+#include <QTextList>
+#include <QTextTable>
 #include <QTimer>
 #include <functional>
 
@@ -1955,11 +1964,14 @@ void AgentChatController::seedPreviewConversation(const QString& vmName,
     m2.insert(QStringLiteral("id"), m_nextMessageId++);
     m2.insert(QStringLiteral("role"), QStringLiteral("assistant"));
     m2.insert(QStringLiteral("text"),
-              QStringLiteral("Checked %1 via the attached Omamox MCP server:\n\n"
-                             "• Systemd: 0 failed units, uptime 3h 14m\n"
-                             "• Disk & RAM: 8.4 / 30 GB used, 612 MB / 4.0 GB active\n"
-                             "• Screen: Hyprland desktop is up with Ghostty terminal focused\n\n"
-                             "Everything looks healthy — ready when you want to snapshot or run tests.").arg(vmName));
+              QStringLiteral("%1 is healthy: no failed units, crashes, or OOM kills.\n\n"
+                             "| Check | Result |\n"
+                             "|---|---|\n"
+                             "| **System state** | `running`, up 3h 14m |\n"
+                             "| **Disk `/`** | 8.4 GB of 30 GB used (28%) |\n"
+                             "| **Failed units** | 0 system, 0 user |\n\n"
+                             "- **Screen:** Hyprland desktop is up with `ghostty` focused.\n"
+                             "- **Ready:** ask anytime to snapshot or run tests.").arg(vmName));
     m2.insert(QStringLiteral("thinking"),
               QStringLiteral("Inspecting guest health with vm_exec, then verifying live display state via vm_screenshot."));
     m2.insert(QStringLiteral("activities"), acts);
@@ -1967,6 +1979,203 @@ void AgentChatController::seedPreviewConversation(const QString& vmName,
     session.messages.append(m2);
 
     emit messagesChanged();
+}
+
+void AgentChatController::renderMarkdown(QQuickTextDocument* quickDoc,
+                                         const QString& markdown,
+                                         const QVariantMap& style) {
+    if (!quickDoc) return;
+    applyMarkdownToDocument(quickDoc->textDocument(), markdown, style);
+}
+
+void AgentChatController::applyMarkdownToDocument(QTextDocument* doc,
+                                                  const QString& markdown,
+                                                  const QVariantMap& style) {
+    if (!doc) return;
+
+    auto colorOr = [&style](const QString& key, const char* fallback) -> QColor {
+        const QVariant v = style.value(key);
+        if (v.canConvert<QColor>()) {
+            const QColor c = v.value<QColor>();
+            if (c.isValid()) return c;
+        }
+        return QColor(QLatin1String(fallback));
+    };
+
+    const QString uiFont = style.value(QStringLiteral("uiFont")).toString().trimmed().isEmpty()
+        ? QStringLiteral("Sans")
+        : style.value(QStringLiteral("uiFont")).toString();
+    const QString monoFont = style.value(QStringLiteral("monoFont")).toString().trimmed().isEmpty()
+        ? QStringLiteral("monospace")
+        : style.value(QStringLiteral("monoFont")).toString();
+    const int basePx = std::max(10, style.value(QStringLiteral("fontPixelSize"), 13).toInt());
+    const int codePx = std::max(9, basePx - 1);
+
+    const QColor fg = colorOr(QStringLiteral("foreground"), "#c0caf5");
+    const QColor muted = colorOr(QStringLiteral("muted"), "#565f89");
+    const QColor accent = colorOr(QStringLiteral("accent"), "#7aa2f7");
+    const QColor border = colorOr(QStringLiteral("border"), "#292e42");
+    const QColor codeBg = colorOr(QStringLiteral("codeBg"), "#24283b");
+    const QColor codeBlockBg = colorOr(QStringLiteral("codeBlockBg"), "#16161e");
+    const QColor tableHeaderBg = colorOr(QStringLiteral("tableHeaderBg"), "#24283b");
+
+    doc->setDocumentMargin(0);
+    doc->setIndentWidth(18);
+    QFont baseFont(uiFont);
+    baseFont.setPixelSize(basePx);
+    doc->setDefaultFont(baseFont);
+
+    doc->setMarkdown(markdown, QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML);
+
+    // Style all GFM tables cleanly for the narrow drawer
+    std::function<void(QTextFrame*)> styleFrames = [&](QTextFrame* frame) {
+        if (!frame) return;
+        for (QTextFrame* child : frame->childFrames()) {
+            if (auto* table = qobject_cast<QTextTable*>(child)) {
+                QTextTableFormat tf = table->format();
+                tf.setWidth(QTextLength(QTextLength::PercentageLength, 100));
+                tf.setBorder(1);
+                tf.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+                tf.setBorderBrush(border);
+                tf.setBorderCollapse(true);
+                tf.setCellPadding(6);
+                tf.setCellSpacing(0);
+                tf.setTopMargin(8);
+                tf.setBottomMargin(8);
+                table->setFormat(tf);
+
+                for (int r = 0; r < table->rows(); ++r) {
+                    for (int c = 0; c < table->columns(); ++c) {
+                        QTextTableCell cell = table->cellAt(r, c);
+                        QTextTableCellFormat cf = cell.format().toTableCellFormat();
+                        cf.setBorder(1);
+                        cf.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+                        cf.setBorderBrush(border);
+                        if (r == 0) {
+                            cf.setBackground(tableHeaderBg);
+                        }
+                        cell.setFormat(cf);
+                    }
+                }
+            }
+            styleFrames(child);
+        }
+    };
+    styleFrames(doc->rootFrame());
+
+    auto isCodeBlock = [](const QTextBlock& b) -> bool {
+        if (!b.isValid()) return false;
+        const QTextBlockFormat bf = b.blockFormat();
+        return bf.hasProperty(QTextFormat::BlockCodeFence) || bf.nonBreakableLines();
+    };
+
+    for (QTextBlock block = doc->begin(); block.isValid(); block = block.next()) {
+        QTextCursor blockCursor(block);
+        QTextBlockFormat bf = block.blockFormat();
+        const int headingLevel = bf.headingLevel();
+        const bool codeBlk = isCodeBlock(block);
+        const bool isQuote = bf.hasProperty(QTextFormat::BlockQuoteLevel);
+        const bool isHr = bf.hasProperty(QTextFormat::BlockTrailingHorizontalRulerWidth);
+        const bool inTable = blockCursor.currentTable() != nullptr;
+        const bool inList = block.textList() != nullptr;
+
+        if (codeBlk) {
+            bf.setNonBreakableLines(false);
+            bf.setBackground(codeBlockBg);
+            bf.setLeftMargin(8);
+            bf.setRightMargin(8);
+            bf.setTopMargin(isCodeBlock(block.previous()) ? 0 : 6);
+            bf.setBottomMargin(isCodeBlock(block.next()) ? 0 : 8);
+            bf.setLineHeight(130, QTextBlockFormat::ProportionalHeight);
+        } else if (headingLevel > 0) {
+            bf.setTopMargin(block == doc->begin() ? 0 : 10);
+            bf.setBottomMargin(4);
+            bf.setLineHeight(125, QTextBlockFormat::ProportionalHeight);
+        } else if (isHr) {
+            bf.setTopMargin(6);
+            bf.setBottomMargin(6);
+        } else if (isQuote) {
+            bf.setLeftMargin(12);
+            bf.setTopMargin(4);
+            bf.setBottomMargin(4);
+            bf.setLineHeight(135, QTextBlockFormat::ProportionalHeight);
+        } else if (inTable) {
+            bf.setTopMargin(0);
+            bf.setBottomMargin(0);
+            bf.setLineHeight(130, QTextBlockFormat::ProportionalHeight);
+        } else if (inList) {
+            bf.setTopMargin(2);
+            bf.setBottomMargin(3);
+            bf.setLineHeight(135, QTextBlockFormat::ProportionalHeight);
+        } else {
+            bf.setTopMargin(0);
+            bf.setBottomMargin(block.next().isValid() ? 7 : 0);
+            bf.setLineHeight(135, QTextBlockFormat::ProportionalHeight);
+        }
+        blockCursor.setBlockFormat(bf);
+
+        if (isHr) {
+            QTextCharFormat hrFmt;
+            hrFmt.setForeground(border);
+            blockCursor.setBlockCharFormat(hrFmt);
+            continue;
+        }
+
+        if (inList) {
+            QTextCharFormat listFmt = block.charFormat();
+            listFmt.setForeground(muted);
+            blockCursor.setBlockCharFormat(listFmt);
+        }
+
+        if (codeBlk) {
+            QTextCharFormat cf;
+            cf.setFontFamilies({monoFont});
+            cf.setProperty(QTextFormat::FontPixelSize, codePx);
+            cf.setForeground(fg);
+            blockCursor.select(QTextCursor::BlockUnderCursor);
+            blockCursor.mergeCharFormat(cf);
+            continue;
+        }
+
+        int targetPx = basePx;
+        if (headingLevel == 1) targetPx = basePx + 3;
+        else if (headingLevel == 2) targetPx = basePx + 2;
+        else if (headingLevel == 3) targetPx = basePx + 1;
+
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const QTextFragment frag = it.fragment();
+            if (!frag.isValid() || frag.length() <= 0) continue;
+
+            QTextCharFormat orig = frag.charFormat();
+            QTextCharFormat next = orig;
+            next.clearProperty(QTextFormat::FontSizeAdjustment);
+            next.clearProperty(QTextFormat::FontPointSize);
+
+            if (orig.isAnchor()) {
+                next.setFontFamilies({orig.fontFixedPitch() ? monoFont : uiFont});
+                next.setProperty(QTextFormat::FontPixelSize, orig.fontFixedPitch() ? codePx : targetPx);
+                next.setForeground(accent);
+                next.setFontUnderline(true);
+            } else if (orig.fontFixedPitch()) {
+                next.setFontFamilies({monoFont});
+                next.setProperty(QTextFormat::FontPixelSize, codePx);
+                next.setForeground(isQuote ? muted : fg);
+                next.setBackground(codeBg);
+            } else {
+                next.setFontFamilies({uiFont});
+                next.setProperty(QTextFormat::FontPixelSize, targetPx);
+                next.setForeground(isQuote ? muted : fg);
+                if (headingLevel > 0) {
+                    next.setFontWeight(QFont::DemiBold);
+                }
+            }
+
+            QTextCursor fragCursor(doc);
+            fragCursor.setPosition(frag.position());
+            fragCursor.setPosition(frag.position() + frag.length(), QTextCursor::KeepAnchor);
+            fragCursor.setCharFormat(next);
+        }
+    }
 }
 
 } // namespace omamox

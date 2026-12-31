@@ -11,6 +11,9 @@
 #include <QVariantMap>
 #include <functional>
 
+class QQuickTextDocument;
+class QTextDocument;
+
 namespace omamox {
 
 struct AgentCommandSpec {
@@ -85,6 +88,12 @@ public:
     Q_INVOKABLE void stop();
     Q_INVOKABLE void clearSession();
     Q_INVOKABLE void clearSessionForVm(const QString& vmName);
+    Q_INVOKABLE static void renderMarkdown(QQuickTextDocument* quickDoc,
+                                           const QString& markdown,
+                                           const QVariantMap& style);
+    static void applyMarkdownToDocument(QTextDocument* doc,
+                                        const QString& markdown,
+                                        const QVariantMap& style);
 
     // Pure helpers exposed for unit testing
     static bool isValidModelId(const QString& model);

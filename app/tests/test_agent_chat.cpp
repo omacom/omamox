@@ -5,6 +5,10 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTextFrame>
+#include <QTextTable>
 #include <QtTest/QtTest>
 
 using namespace omamox;
@@ -313,6 +317,80 @@ private slots:
         QVERIFY(app.startupVmName().isEmpty());
         app.consumeStartupTab();
         QVERIFY(app.startupTab().isEmpty());
+    }
+
+    void rendersMarkdownTablesCodeListsAndBlocksRawHtml() {
+        QTextDocument doc;
+        QVariantMap style;
+        style.insert(QStringLiteral("uiFont"), QStringLiteral("Sans"));
+        style.insert(QStringLiteral("monoFont"), QStringLiteral("Monospace"));
+        style.insert(QStringLiteral("fontPixelSize"), 13);
+        style.insert(QStringLiteral("foreground"), QColor(QStringLiteral("#c0caf5")));
+        style.insert(QStringLiteral("muted"), QColor(QStringLiteral("#565f89")));
+        style.insert(QStringLiteral("accent"), QColor(QStringLiteral("#7aa2f7")));
+        style.insert(QStringLiteral("border"), QColor(QStringLiteral("#292e42")));
+        style.insert(QStringLiteral("codeBg"), QColor(QStringLiteral("#24283b")));
+        style.insert(QStringLiteral("codeBlockBg"), QColor(QStringLiteral("#16161e")));
+        style.insert(QStringLiteral("tableHeaderBg"), QColor(QStringLiteral("#24283b")));
+
+        const QString md = QStringLiteral(
+            "## Status\n\n"
+            "| Check | Result |\n"
+            "|---|---|\n"
+            "| **State** | `running` |\n"
+            "| **Disk `/`** | 5.6 GB |\n\n"
+            "- **Logs:** see [journal](https://example.com) and `sshd`\n"
+            "- Literal <b>html</b> stays escaped\n\n"
+            "```bash\n"
+            "systemctl --failed\n"
+            "```\n");
+
+        AgentChatController::applyMarkdownToDocument(&doc, md, style);
+
+        // Table parsed and styled with 100% width and theme border
+        QTextTable* table = nullptr;
+        for (QTextFrame* child : doc.rootFrame()->childFrames()) {
+            if (auto* t = qobject_cast<QTextTable*>(child)) {
+                table = t;
+                break;
+            }
+        }
+        QVERIFY(table != nullptr);
+        QCOMPARE(table->rows(), 3);
+        QCOMPARE(table->columns(), 2);
+        QCOMPARE(table->format().borderBrush().color(), QColor(QStringLiteral("#292e42")));
+        QCOMPARE(table->cellAt(0, 0).format().background().color(), QColor(QStringLiteral("#24283b")));
+
+        // Verify inline code, link, heading, and code block formatting
+        bool sawHeading = false;
+        bool sawInlineCode = false;
+        bool sawLink = false;
+        bool sawCodeBlock = false;
+        for (QTextBlock b = doc.begin(); b.isValid(); b = b.next()) {
+            if (b.blockFormat().headingLevel() == 2) sawHeading = true;
+            if (b.text().contains(QStringLiteral("systemctl --failed")) &&
+                b.blockFormat().background().color() == QColor(QStringLiteral("#16161e"))) {
+                sawCodeBlock = true;
+            }
+            for (auto it = b.begin(); !it.atEnd(); ++it) {
+                const QTextFragment frag = it.fragment();
+                const QTextCharFormat cf = frag.charFormat();
+                if (frag.text() == QLatin1String("running") && cf.background().color() == QColor(QStringLiteral("#24283b"))) {
+                    sawInlineCode = true;
+                }
+                if (cf.isAnchor() && cf.anchorHref() == QLatin1String("https://example.com") &&
+                    cf.foreground().color() == QColor(QStringLiteral("#7aa2f7"))) {
+                    sawLink = true;
+                }
+            }
+        }
+        QVERIFY(sawHeading);
+        QVERIFY(sawInlineCode);
+        QVERIFY(sawLink);
+        QVERIFY(sawCodeBlock);
+
+        // Raw HTML must not be parsed as markup (MarkdownNoHTML keeps literal tags as text)
+        QVERIFY(doc.toPlainText().contains(QStringLiteral("<b>html</b>")));
     }
 };
 

@@ -7,6 +7,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlError>
+#include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QTemporaryDir>
@@ -81,7 +82,19 @@ private slots:
         }
         QVERIFY(detailView != nullptr);
         QVERIFY(detailView->setProperty("agentDrawerOpen", true));
-        QCoreApplication::processEvents();
+        QTest::qWait(50);
+        std::function<QQuickItem*(QQuickItem*)> findMarkdownBody = [&](QQuickItem* item) -> QQuickItem* {
+            if (!item) return nullptr;
+            if (item->objectName() == QLatin1String("agentMarkdownBody")) return item;
+            for (QQuickItem* child : item->childItems()) {
+                if (QQuickItem* hit = findMarkdownBody(child)) return hit;
+            }
+            return nullptr;
+        };
+        QQuickItem* bodyEdit = findMarkdownBody(win->contentItem());
+        QVERIFY(bodyEdit != nullptr);
+        QVERIFY2(bodyEdit->implicitHeight() > 80.0,
+                 qPrintable(QStringLiteral("Expected rendered Markdown body height > 80, got %1").arg(bodyEdit->implicitHeight())));
         QVERIFY(detailView->setProperty("activeTab", 1));
         QCoreApplication::processEvents();
         QVERIFY(detailView->setProperty("activeTab", 0));

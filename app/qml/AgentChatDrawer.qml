@@ -14,6 +14,18 @@ Rectangle {
     readonly property string footerStatusText: busyOnOtherVm
         ? ("Running on " + AgentChat.busyVmName + "…")
         : AgentChat.statusText
+    readonly property var markdownStyle: ({
+        uiFont: Theme.uiFont,
+        monoFont: Theme.monoFont,
+        fontPixelSize: 13,
+        foreground: Theme.foreground,
+        muted: Theme.muted,
+        accent: Theme.accent,
+        border: Theme.border,
+        codeBg: Qt.alpha(Theme.foreground, Theme.isLight ? 0.08 : 0.10),
+        codeBlockBg: Theme.background,
+        tableHeaderBg: Qt.alpha(Theme.foreground, Theme.isLight ? 0.06 : 0.07)
+    })
 
     onVmNameChanged: expandedThinkingIds = ({})
 
@@ -509,19 +521,41 @@ Rectangle {
                             }
                         }
 
-                        // Assistant response text
+                        // Assistant response text (Markdown)
                         TextEdit {
+                            id: bodyEdit
+                            objectName: msgDelegate.role === "assistant" ? "agentMarkdownBody" : ""
                             visible: msgDelegate.role === "assistant" && msgDelegate.bodyText.length > 0
                             Layout.fillWidth: true
                             readOnly: true
                             selectByMouse: true
+                            textFormat: TextEdit.RichText
                             wrapMode: TextEdit.Wrap
-                            text: msgDelegate.bodyText
                             font.family: Theme.uiFont
                             font.pixelSize: 13
                             color: Theme.foreground
                             selectionColor: Qt.alpha(Theme.accent, 0.35)
                             selectedTextColor: Theme.foreground
+                            onLinkActivated: function(link) { Qt.openUrlExternally(link) }
+
+                            HoverHandler {
+                                cursorShape: bodyEdit.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.IBeamCursor
+                            }
+
+                            function syncMarkdown() {
+                                if (msgDelegate.role !== "assistant" || msgDelegate.bodyText.length === 0) return
+                                AgentChat.renderMarkdown(bodyEdit.textDocument, msgDelegate.bodyText, drawer.markdownStyle)
+                            }
+
+                            Component.onCompleted: syncMarkdown()
+                            Connections {
+                                target: msgDelegate
+                                function onBodyTextChanged() { bodyEdit.syncMarkdown() }
+                            }
+                            Connections {
+                                target: drawer
+                                function onMarkdownStyleChanged() { bodyEdit.syncMarkdown() }
+                            }
                         }
                     }
                 }

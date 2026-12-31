@@ -1325,7 +1325,7 @@ QString OmamoxController::sshCommandForVm(const QVariantMap& vm) const {
             : QStringLiteral("ssh %1@%2").arg(t.user, t.tailscaleHost);
     }
     const QString name = vm.value(QStringLiteral("name")).toString();
-    return QStringLiteral("ssh -F %1 omamox-%2").arg(localSshConfigPath(), name);
+    return QStringLiteral("omamox ssh %1").arg(name);
 }
 
 QString OmamoxController::gliffCommandForVm(const QVariantMap& vm) const {

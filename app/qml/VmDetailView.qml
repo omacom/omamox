@@ -613,146 +613,52 @@ Item {
             }
 
             // TAB 1: Embedded Desktop (Gliff over SSH when available, QEMU VNC fallback otherwise)
-            ColumnLayout {
-                spacing: 0
+            Item {
+                DesktopView {
+                    id: desktopView
+                    anchors.fill: parent
+                    backgroundColor: Theme.background
+                    visible: root.isRunning
+                }
 
-                Item {
-                    Layout.fillWidth: true
-                    implicitHeight: 32
+                // Overlay while connecting, errored, or stopped
+                ColumnLayout {
+                    anchors.centerIn: parent
+                    spacing: 14
+                    visible: !root.isRunning || (!desktopView.hasFrame && desktopView.backend !== "gliff" && desktopView.backend !== "vnc")
+
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: !root.isRunning
+                            ? ((vm.name || "") + " is " + (vm.state || "stopped"))
+                            : (desktopView.statusText.length > 0 ? desktopView.statusText : "Connecting to screen…")
+                        font.family: Theme.uiFont
+                        font.pixelSize: 14
+                        color: desktopView.backend === "error" ? Theme.red : Theme.muted
+                    }
 
                     RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 16
-                        anchors.rightMargin: 10
+                        Layout.alignment: Qt.AlignHCenter
                         spacing: 8
 
-                        OmDot {
-                            implicitWidth: 7
-                            implicitHeight: 7
-                            status: desktopView.backend === "gliff" || desktopView.backend === "vnc"
-                                ? "running"
-                                : (desktopView.backend === "connecting" ? "starting"
-                                   : (desktopView.backend === "error" ? "error" : "stopped"))
-                        }
-
-                        Text {
-                            text: desktopView.statusText.length > 0
-                                ? desktopView.statusText
-                                : (root.isRunning ? "Ready to connect" : ((vm.name || "") + " is " + (vm.state || "stopped")))
-                            font.family: Theme.monoFont
-                            font.pixelSize: 11
-                            color: Theme.muted
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
+                        OmButton {
+                            visible: !root.isRunning
+                            text: "Start Instance"
+                            variant: "primary"
+                            onClicked: App.startVm(vm.name)
                         }
 
                         OmButton {
-                            implicitHeight: 22
-                            visible: root.isRunning && desktopView.backend === "vnc" && desktopView.gliffAvailable
-                            text: "Try Gliff"
-                            variant: "ghost"
-                            muted: true
-                            compact: true
-                            onClicked: desktopView.switchBackend("gliff")
-                        }
-
-                        OmButton {
-                            implicitHeight: 22
-                            visible: root.isRunning && desktopView.backend === "gliff" && desktopView.vncAvailable
-                            text: "QEMU VNC"
-                            variant: "ghost"
-                            muted: true
-                            compact: true
-                            onClicked: desktopView.switchBackend("vnc")
-                        }
-
-                        OmButton {
-                            implicitHeight: 22
-                            visible: root.isRunning && desktopView.backend === "vnc"
-                            text: "Paste"
-                            variant: "ghost"
-                            muted: true
-                            compact: true
-                            tip: "Type host clipboard into VM (Ctrl+Shift+V)"
-                            onClicked: {
-                                desktopView.pasteClipboard()
-                                desktopView.forceActiveFocus()
-                            }
-                        }
-
-                        OmButton {
-                            implicitHeight: 22
-                            visible: root.isRunning
-                            text: "Reconnect"
-                            variant: "ghost"
-                            muted: true
-                            compact: true
+                            visible: root.isRunning && desktopView.backend === "error"
+                            text: "Retry"
+                            variant: "primary"
                             onClicked: desktopView.reconnect()
                         }
 
                         OmButton {
-                            implicitHeight: 22
-                            visible: root.isRunning && desktopView.gliffAvailable
-                            text: "Pop Out"
-                            variant: "ghost"
-                            muted: true
-                            compact: true
-                            tip: "Open in standalone Gliff window"
-                            onClicked: App.launchControl(vm.name, false)
-                        }
-                    }
-                }
-
-                Item {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-
-                    DesktopView {
-                        id: desktopView
-                        anchors.fill: parent
-                        backgroundColor: Theme.background
-                        visible: root.isRunning
-                    }
-
-                    // Overlay while connecting, errored, or stopped
-                    ColumnLayout {
-                        anchors.centerIn: parent
-                        spacing: 14
-                        visible: !root.isRunning || (!desktopView.hasFrame && desktopView.backend !== "gliff" && desktopView.backend !== "vnc")
-
-                        Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: !root.isRunning
-                                ? ((vm.name || "") + " is " + (vm.state || "stopped"))
-                                : (desktopView.statusText.length > 0 ? desktopView.statusText : "Connecting to screen…")
-                            font.family: Theme.uiFont
-                            font.pixelSize: 14
-                            color: desktopView.backend === "error" ? Theme.red : Theme.muted
-                        }
-
-                        RowLayout {
-                            Layout.alignment: Qt.AlignHCenter
-                            spacing: 8
-
-                            OmButton {
-                                visible: !root.isRunning
-                                text: "Start Instance"
-                                variant: "primary"
-                                onClicked: App.startVm(vm.name)
-                            }
-
-                            OmButton {
-                                visible: root.isRunning && desktopView.backend === "error"
-                                text: "Retry"
-                                variant: "primary"
-                                onClicked: desktopView.reconnect()
-                            }
-
-                            OmButton {
-                                visible: root.isRunning && desktopView.backend === "error" && desktopView.vncAvailable
-                                text: "Use QEMU VNC"
-                                onClicked: desktopView.switchBackend("vnc")
-                            }
+                            visible: root.isRunning && desktopView.backend === "error" && desktopView.vncAvailable
+                            text: "Use QEMU VNC"
+                            onClicked: desktopView.switchBackend("vnc")
                         }
                     }
                 }
