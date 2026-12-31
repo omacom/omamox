@@ -119,9 +119,29 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
         }
     });
 
+    m_gliffUpgradeTimer.setSingleShot(true);
+    connect(&m_gliffUpgradeTimer, &QTimer::timeout, this, [this]() {
+        if (m_backend != QLatin1String("vnc") || m_preferVnc || !m_pinnedBackend.isEmpty() || !gliffAvailable()) {
+            return;
+        }
+        ++m_gliffUpgradeAttempts;
+        m_gliffUpgradeProbing = true;
+        startGliff(true);
+    });
+
     connect(&m_gliff, &GliffClient::connected, this, [this](const QString& info) {
         m_reconnectTimer.stop();
+        m_gliffUpgradeTimer.stop();
         m_reconnectAttempts = 0;
+        m_gliffUpgradeProbing = false;
+        m_gliffUpgradeAttempts = 0;
+        if (m_vnc.isConnected()) {
+            for (const uint32_t sym : m_pressedVncKeys) {
+                m_vnc.sendKeyEvent(sym, false);
+            }
+            m_pressedVncKeys.clear();
+            m_vnc.stop();
+        }
         setState(QStringLiteral("gliff"), info);
     });
     connect(&m_gliff, &GliffClient::frameReady, this, [this](const QImage& img) {
@@ -141,6 +161,11 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
     });
     connect(&m_gliff, &GliffClient::failed, this, [this](const QString& reason) {
         m_pressedGliffKeys.clear();
+        if (m_gliffUpgradeProbing) {
+            m_gliffUpgradeProbing = false;
+            scheduleGliffUpgrade();
+            return;
+        }
         if (m_allowFallback && vncAvailable()) {
             startVnc(reason);
         } else {
@@ -152,8 +177,10 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
         m_reconnectTimer.stop();
         m_reconnectAttempts = 0;
         setState(QStringLiteral("vnc"), info);
+        scheduleGliffUpgrade();
     });
     connect(&m_vnc, &VncClient::frameReady, this, [this](const QImage& img) {
+        if (m_backend == QLatin1String("gliff")) return;
         const bool had = !m_frame.isNull();
         m_frame = img;
         update();
@@ -218,7 +245,10 @@ void DesktopItem::start(const QVariantMap& spec) {
 void DesktopItem::stop() {
     m_resizeTimer.stop();
     m_reconnectTimer.stop();
+    m_gliffUpgradeTimer.stop();
     m_reconnectAttempts = 0;
+    m_gliffUpgradeProbing = false;
+    m_gliffUpgradeAttempts = 0;
     releasePressedKeys();
     m_gliff.stop();
     m_vnc.stop();
@@ -236,7 +266,10 @@ void DesktopItem::reconnect() {
 
 void DesktopItem::switchBackend(const QString& mode) {
     m_reconnectTimer.stop();
+    m_gliffUpgradeTimer.stop();
     m_reconnectAttempts = 0;
+    m_gliffUpgradeProbing = false;
+    m_gliffUpgradeAttempts = 0;
     releasePressedKeys();
     if (mode == QLatin1String("gliff") && gliffAvailable()) {
         m_gliff.stop();
@@ -309,8 +342,21 @@ void DesktopItem::releasePressedKeys() {
     m_pressedVncKeys.clear();
 }
 
-void DesktopItem::startGliff() {
-    setState(QStringLiteral("connecting"), QStringLiteral("Connecting via Gliff…"));
+void DesktopItem::scheduleGliffUpgrade() {
+    constexpr int kMaxGliffUpgradeAttempts = 20;
+    if (m_backend != QLatin1String("vnc") || m_preferVnc || !m_pinnedBackend.isEmpty() || !gliffAvailable()) {
+        return;
+    }
+    if (m_gliffUpgradeAttempts >= kMaxGliffUpgradeAttempts) {
+        return;
+    }
+    m_gliffUpgradeTimer.start(m_gliffUpgradeAttempts == 0 ? 2500 : 3000);
+}
+
+void DesktopItem::startGliff(bool silentUpgrade) {
+    if (!silentUpgrade) {
+        setState(QStringLiteral("connecting"), QStringLiteral("Connecting via Gliff…"));
+    }
     const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
     const int w = width() >= 320 ? static_cast<int>(std::round(width() * dpr)) : 1280;
     const int h = height() >= 240 ? static_cast<int>(std::round(height() * dpr)) : 800;

@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"omamox/internal/bootanim"
 	"omamox/internal/config"
 	"omamox/internal/manager"
 	"omamox/internal/model"
@@ -1531,41 +1532,46 @@ func (s *Server) waitForSSHReady(
 		waitTimeout = defaultSSHWaitTimeout
 	}
 
-	frames := []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 	start := time.Now()
 	deadline := start.Add(waitTimeout)
-	ticker := time.NewTicker(200 * time.Millisecond)
+	ticker := time.NewTicker(80 * time.Millisecond)
 	defer ticker.Stop()
 
 	frameIdx := 0
 	showedSpinner := false
+	lastProbe := time.Time{}
 	cur := vm
 	var pending []byte
 
+	leaveAnim := func() {
+		if showedSpinner {
+			_ = conn.WriteBinary([]byte(bootanim.LeaveAltScreen))
+			showedSpinner = false
+		}
+	}
+
 	for {
-		if latest, err := s.mgr.GetVM(cur.Name); err == nil {
-			cur = latest
+		if frameIdx%5 == 0 {
+			if latest, err := s.mgr.GetVM(cur.Name); err == nil {
+				cur = latest
+			}
 		}
 		if cur.State != model.StateRunning && cur.State != model.StateStarting {
-			if showedSpinner {
-				_ = conn.WriteBinary([]byte("\r\x1b[2K"))
-			}
+			leaveAnim()
 			_ = conn.WriteBinary([]byte(fmt.Sprintf("\r\n\x1b[1;33m● Instance %q is %s.\x1b[0m\r\n", cur.Name, cur.State)))
 			return false, cols, rows, nil
 		}
 
-		addr := vmSSHAddr(cur)
-		if addr != "" && ProbeSSHReady(addr, 350*time.Millisecond) {
-			if showedSpinner {
-				_ = conn.WriteBinary([]byte("\r\x1b[2K"))
+		if lastProbe.IsZero() || time.Since(lastProbe) >= 400*time.Millisecond {
+			lastProbe = time.Now()
+			if addr := vmSSHAddr(cur); addr != "" && ProbeSSHReady(addr, 250*time.Millisecond) {
+				leaveAnim()
+				return true, cols, rows, pending
 			}
-			return true, cols, rows, pending
 		}
 
 		if time.Now().After(deadline) {
-			if showedSpinner {
-				_ = conn.WriteBinary([]byte("\r\x1b[2K"))
-			}
+			leaveAnim()
 			hint := fmt.Sprintf(
 				"\r\n\x1b[1;33m● %s SSH did not respond within %s.\x1b[0m\r\n"+
 					"\x1b[36m  Tip:\x1b[0m Switch to \x1b[1mSerial Console\x1b[0m to inspect boot progress, or click \x1b[1mReconnect\x1b[0m.\r\n",
@@ -1582,16 +1588,18 @@ func (s *Server) waitForSSHReady(
 			return false, cols, rows, nil
 		}
 
-		elapsed := time.Since(start).Seconds()
 		label := "SSH"
 		if cur.NetworkMode == "bridge" && len(cur.GuestIPs) == 0 {
 			label = "guest IP"
 		}
-		status := fmt.Sprintf("\r\x1b[2K\x1b[36m%s Waiting for %s %s (%.1fs)...\x1b[0m", frames[frameIdx%len(frames)], cur.Name, label, elapsed)
-		if err := conn.WriteBinary([]byte(status)); err != nil {
+		frame := bootanim.RenderFrame(fmt.Sprintf("Waiting for %s %s", cur.Name, label), time.Since(start), frameIdx, int(cols), int(rows))
+		if !showedSpinner {
+			frame = bootanim.EnterAltScreen + frame
+			showedSpinner = true
+		}
+		if err := conn.WriteBinary([]byte(frame)); err != nil {
 			return false, cols, rows, nil
 		}
-		showedSpinner = true
 		frameIdx++
 
 		select {

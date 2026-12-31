@@ -27,7 +27,7 @@ constexpr uint16_t kProtocolVersion = 1;
 
 GliffClient::GliffClient(QObject* parent) : QObject(parent) {
     m_connectTimer.setSingleShot(true);
-    m_connectTimer.setInterval(4500);
+    m_connectTimer.setInterval(6000);
     connect(&m_connectTimer, &QTimer::timeout, this, [this]() {
         if (!m_gotFirstFrame && m_proc) {
             const QString err = m_connected

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"omamox/internal/api"
+	"omamox/internal/bootanim"
 	"omamox/internal/config"
 	"omamox/internal/manager"
 	"omamox/internal/model"
@@ -1091,12 +1092,18 @@ func cmdRunWithContext(ctx context.Context, addrOverride string, client *api.Cli
 		fmt.Fprintf(os.Stderr, "Recording %s -> %s (%d fps)\n", vm.Name, st.Path, st.FPS)
 	}
 
-	if err := waitForVMSSH(ctx, client, vm, *waitTimeout, true); err != nil {
+	stopAnim := func() {}
+	if st, serr := client.SSHReady(vm.Name); serr != nil || !st.Ready {
+		stopAnim = startBootAnim(fmt.Sprintf("Waiting for %s to boot", vm.Name))
+	}
+	waitErr := waitForVMSSH(ctx, client, vm, *waitTimeout, true)
+	stopAnim()
+	if waitErr != nil {
 		cleanup(true)
-		if errors.Is(err, context.Canceled) {
+		if errors.Is(waitErr, context.Canceled) {
 			return exitCodeError{code: 130}
 		}
-		return err
+		return waitErr
 	}
 	if latest, err := client.GetVM(vm.Name); err == nil {
 		vm = latest
@@ -1513,17 +1520,55 @@ func runVMSSH(ctx context.Context, isRemote bool, client *api.Client, vm *model.
 	return nil
 }
 
+func startBootAnim(label string) func() {
+	if !pty.IsTerminal(os.Stderr.Fd()) {
+		return func() {}
+	}
+	stopCh := make(chan struct{})
+	done := make(chan struct{})
+	start := time.Now()
+	_, _ = os.Stderr.WriteString(bootanim.EnterAltScreen)
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(60 * time.Millisecond)
+		defer ticker.Stop()
+		frame := 0
+		render := func() {
+			cols, rows, err := pty.GetSize(os.Stderr.Fd())
+			if err != nil {
+				cols, rows = 80, 24
+			}
+			_, _ = os.Stderr.WriteString(bootanim.RenderFrame(label, time.Since(start), frame, int(cols), int(rows)))
+			frame++
+		}
+		render()
+		for {
+			select {
+			case <-stopCh:
+				return
+			case <-ticker.C:
+				render()
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			close(stopCh)
+			<-done
+			_, _ = os.Stderr.WriteString(bootanim.LeaveAltScreen)
+		})
+	}
+}
+
 func waitForLocalSSHReady(ctx context.Context, client *api.Client, vm *model.VM) error {
 	addr := fmt.Sprintf("127.0.0.1:%d", vm.SSHPort)
 	if api.ProbeSSHReady(addr, 1500*time.Millisecond) {
 		return nil
 	}
 
-	interactive := pty.IsTerminal(os.Stderr.Fd())
-	if interactive {
-		fmt.Fprintf(os.Stderr, "\r\x1b[2mWaiting for %s to boot…\x1b[0m", vm.Name)
-		defer fmt.Fprint(os.Stderr, "\r\x1b[2K")
-	}
+	stopAnim := startBootAnim(fmt.Sprintf("Waiting for %s to boot", vm.Name))
+	defer stopAnim()
 
 	deadline := time.Now().Add(60 * time.Second)
 	lastStateCheck := time.Now()

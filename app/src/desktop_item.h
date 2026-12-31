@@ -62,8 +62,9 @@ protected:
     void focusOutEvent(QFocusEvent* ev) override;
 
 private:
-    void startGliff();
+    void startGliff(bool silentUpgrade = false);
     void startVnc(const QString& fallbackReason = QString());
+    void scheduleGliffUpgrade();
     void scheduleReconnect(const QString& reason);
     void releasePressedKeys();
     void setState(const QString& backend, const QString& status);
@@ -75,6 +76,7 @@ private:
     VncClient m_vnc;
     QTimer m_resizeTimer;
     QTimer m_reconnectTimer;
+    QTimer m_gliffUpgradeTimer;
 
     QColor m_bg{QStringLiteral("#1a1b26")};
     QImage m_frame;
@@ -93,6 +95,8 @@ private:
     bool m_preferVnc = false;
     bool m_allowFallback = true;
     int m_reconnectAttempts = 0;
+    bool m_gliffUpgradeProbing = false;
+    int m_gliffUpgradeAttempts = 0;
     QString m_pinnedBackend;
     QSet<uint32_t> m_pressedGliffKeys;
     QSet<uint32_t> m_pressedVncKeys;
