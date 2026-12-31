@@ -24,6 +24,7 @@ import (
 	"omamox/internal/manager"
 	"omamox/internal/model"
 	"omamox/internal/sshkeys"
+	"omamox/internal/store"
 )
 
 func TestReorderFlags(t *testing.T) {
@@ -961,6 +962,48 @@ func TestNewCLICommands(t *testing.T) {
 	})
 	if err != nil || !strings.Contains(out, "Controlling scratch-run (desktop via Gliff)") {
 		t.Fatalf("run gliff alias: out=%q err=%v", out, err)
+	}
+}
+
+func TestForceRemoveEphemeralVM(t *testing.T) {
+	t.Setenv("OMAMOX_NO_SSH_INCLUDE", "1")
+	cfg := config.Config{DataDir: t.TempDir(), RuntimeDir: t.TempDir()}
+	st, err := store.Open(cfg.StatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A failed boot exercises the same delete-on-stop path without starting QEMU.
+	for _, name := range []string{"scratch-cli", "scratch-api"} {
+		if err := st.CreateVM(&model.VM{Name: name, Ephemeral: true, State: model.StateError}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mgr, err := manager.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+	srv := api.NewServer(mgr, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	client := api.NewClient(cfg, ts.URL)
+	client.SetToken(srv.Token())
+
+	if err := cmdRemove(client, []string{"scratch-cli", "--force"}); err != nil {
+		t.Errorf("rm --force: %v", err)
+	}
+	req, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/v1/vms/scratch-api?force=true", nil)
+	req.Header.Set("Authorization", "Bearer "+srv.Token())
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("forced DELETE: %s", resp.Status)
+	}
+	if vms := mgr.ListVMs(); len(vms) != 0 {
+		t.Errorf("expected both disposable VMs to be removed, got %d left", len(vms))
 	}
 }
 
