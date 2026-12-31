@@ -100,7 +100,7 @@ Rectangle {
             OmDot {
                 implicitWidth: 8
                 implicitHeight: 8
-                tone: App.connected ? Theme.green : Theme.red
+                tone: App.connected ? Theme.green : (App.loading ? Theme.yellow : Theme.red)
             }
 
             Text {
@@ -158,7 +158,7 @@ Rectangle {
             verticalAlignment: Text.AlignVCenter
             font.family: Theme.monoFont
             font.pixelSize: 11
-            color: App.connected ? Theme.muted : Theme.red
+            color: (App.connected || App.loading) ? Theme.muted : Theme.red
             elide: Text.ElideRight
         }
 

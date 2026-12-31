@@ -86,7 +86,9 @@ ApplicationWindow {
 
                 Text {
                     Layout.fillWidth: true
-                    text: App.connected ? "Virtual Omarchy" : "Hypervisor disconnected"
+                    text: App.connected
+                        ? "Virtual Omarchy"
+                        : (App.loading ? ("Connecting to " + (App.activeHost.name || "host") + "…") : "Hypervisor disconnected")
                     horizontalAlignment: Text.AlignHCenter
                     font.family: Theme.uiFont
                     font.pixelSize: 18
