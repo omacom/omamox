@@ -139,6 +139,7 @@ Rectangle {
 
                 OmComboBox {
                     id: modelCombo
+                    objectName: "agentModelCombo"
                     Layout.fillWidth: true
                     flat: true
                     font.pixelSize: 12

@@ -95,6 +95,30 @@ private slots:
         QVERIFY(bodyEdit != nullptr);
         QVERIFY2(bodyEdit->implicitHeight() > 80.0,
                  qPrintable(QStringLiteral("Expected rendered Markdown body height > 80, got %1").arg(bodyEdit->implicitHeight())));
+
+        // Verify Agent model dropdown opens at full height on the very first click
+        // even when its model populated asynchronously while the drawer was hidden.
+        std::function<QQuickItem*(QQuickItem*, const QString&)> findByName = [&](QQuickItem* item, const QString& name) -> QQuickItem* {
+            if (!item) return nullptr;
+            if (item->objectName() == name) return item;
+            for (QQuickItem* child : item->childItems()) {
+                if (QQuickItem* hit = findByName(child, name)) return hit;
+            }
+            return nullptr;
+        };
+        QQuickItem* modelCombo = findByName(win->contentItem(), QStringLiteral("agentModelCombo"));
+        QVERIFY(modelCombo != nullptr);
+        QVERIFY(modelCombo->property("count").toInt() >= 2);
+        QObject* modelPopup = modelCombo->property("popup").value<QObject*>();
+        QVERIFY(modelPopup != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(modelPopup, "open"));
+        QTest::qWait(50);
+        QVERIFY2(modelPopup->property("visible").toBool(), "Expected agent model popup to open on first attempt");
+        QVERIFY2(modelPopup->property("height").toReal() >= 60.0,
+                 qPrintable(QStringLiteral("Expected agent model popup height >= 60, got %1").arg(modelPopup->property("height").toReal())));
+        QVERIFY(QMetaObject::invokeMethod(modelPopup, "close"));
+        QTest::qWait(30);
+
         QVERIFY(detailView->setProperty("activeTab", 1));
         QCoreApplication::processEvents();
 

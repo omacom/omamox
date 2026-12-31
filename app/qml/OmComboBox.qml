@@ -63,9 +63,10 @@ ComboBox {
 
         contentItem: ListView {
             clip: true
-            implicitHeight: Math.min(240, contentHeight)
-            model: control.popup.visible ? control.delegateModel : null
+            implicitHeight: Math.min(240, control.count * 30)
+            model: control.delegateModel
             currentIndex: control.highlightedIndex
+            highlightMoveDuration: 0
         }
     }
 
