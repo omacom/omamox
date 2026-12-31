@@ -104,15 +104,35 @@ ApiClient::~ApiClient() {
     }
 }
 
-void ApiClient::setTarget(const HostConfig& host, const QString& socketOverride) {
+void ApiClient::setTarget(const HostConfig& host,
+                          const QString& socketOverride,
+                          const QString& urlOverride,
+                          const QString& tokenOverride) {
     m_host = host;
     m_resolvedSocketPath.clear();
     m_resolvedBaseUrl.clear();
     m_resolvedToken.clear();
     m_useUnixSocket = false;
 
+    if (!socketOverride.isEmpty()) {
+        if (QFileInfo::exists(socketOverride)) {
+            m_resolvedSocketPath = socketOverride;
+            m_useUnixSocket = true;
+        } else if (m_host.isLocal) {
+            m_resolvedBaseUrl = m_host.url.isEmpty() ? HostStore::defaultLocalTcpUrl() : m_host.url;
+            m_resolvedToken = !m_host.token.isEmpty() ? m_host.token : HostStore::discoverLocalApiToken();
+        }
+        return;
+    }
+
+    if (!urlOverride.isEmpty()) {
+        m_resolvedBaseUrl = urlOverride.trimmed();
+        m_resolvedToken = tokenOverride.trimmed();
+        return;
+    }
+
     if (m_host.isLocal) {
-        const QString sock = socketOverride.isEmpty() ? HostStore::discoverLocalSocketPath() : socketOverride;
+        const QString sock = HostStore::discoverLocalSocketPath();
         if (!sock.isEmpty() && QFileInfo::exists(sock)) {
             m_resolvedSocketPath = sock;
             m_useUnixSocket = true;
@@ -120,7 +140,7 @@ void ApiClient::setTarget(const HostConfig& host, const QString& socketOverride)
             m_resolvedBaseUrl = m_host.url.isEmpty() ? HostStore::defaultLocalTcpUrl() : m_host.url;
             m_resolvedToken = !m_host.token.isEmpty() ? m_host.token : HostStore::discoverLocalApiToken();
         }
-    } else {
+    } else if (!m_host.isRemoteSsh()) {
         m_resolvedBaseUrl = m_host.url.trimmed();
         m_resolvedToken = m_host.token;
     }
@@ -158,7 +178,9 @@ void ApiClient::request(const QString& method,
 
     if (m_resolvedBaseUrl.isEmpty()) {
         ApiResponse resp;
-        resp.error = QStringLiteral("Host URL is empty");
+        resp.error = m_host.isRemoteSsh()
+            ? QStringLiteral("SSH tunnel is not connected")
+            : QStringLiteral("Host URL is empty");
         if (callback) {
             callback(resp);
         }

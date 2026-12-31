@@ -30,7 +30,10 @@ public:
     explicit ApiClient(QObject* parent = nullptr);
     ~ApiClient() override;
 
-    void setTarget(const HostConfig& host, const QString& socketOverride = QString());
+    void setTarget(const HostConfig& host,
+                   const QString& socketOverride = QString(),
+                   const QString& urlOverride = QString(),
+                   const QString& tokenOverride = QString());
     HostConfig target() const { return m_host; }
 
     void request(const QString& method,

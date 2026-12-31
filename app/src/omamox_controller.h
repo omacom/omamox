@@ -10,6 +10,8 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+class QProcess;
+
 namespace omamox {
 
 class OmamoxController : public QObject {
@@ -59,6 +61,7 @@ public:
     explicit OmamoxController(const QString& hostsConfigPath = QString(),
                               bool autoStartPolling = true,
                               QObject* parent = nullptr);
+    ~OmamoxController() override;
 
     QVariantList hosts() const { return m_hostStore.hostsVariant(); }
     QString activeHostId() const { return m_hostStore.activeHostId(); }
@@ -101,13 +104,14 @@ public:
     QString startupTab() const { return m_startupTab; }
     void setStartupOptions(bool openNew, const QString& vmName, const QString& tab, bool openTemplates = false);
     void setLocalDaemonAutoStartCommand(const QString& program, const QStringList& args);
+    void setSshProgram(const QString& program);
     void seedPreviewState(const QVariantMap& hostInfo, const QVariantList& vms, const QString& selectedVmName = QString());
     bool eventFilter(QObject* watched, QEvent* event) override;
 
     // Host management
     Q_INVOKABLE void selectHost(const QString& id);
-    Q_INVOKABLE void addHost(const QString& name, const QString& url, const QString& token, bool useTailscaleSsh);
-    Q_INVOKABLE void updateHost(const QString& id, const QString& name, const QString& url, const QString& token, bool useTailscaleSsh);
+    Q_INVOKABLE void addHost(const QString& sshHost, const QString& name = QString());
+    Q_INVOKABLE void updateHost(const QString& id, const QString& sshHost, const QString& name = QString());
     Q_INVOKABLE void removeHost(const QString& id);
     Q_INVOKABLE void refreshAll();
 
@@ -200,7 +204,17 @@ private:
     void fetchRecipes(quint64 gen);
     void fetchPool(quint64 gen);
     void fetchDefaults(quint64 gen);
+    void fetchAllForTarget(quint64 gen);
     void applyTargetHost();
+    void startSshTunnel(const HostConfig& host, quint64 gen);
+    void launchSshTunnelProcess(const HostConfig& host,
+                                const QString& forwardSpec,
+                                const QStringList& extraArgs,
+                                quint64 gen,
+                                quint64 tunnelGen);
+    void checkSshTunnelReady(quint64 gen, quint64 tunnelGen);
+    void failSshTunnel(quint64 gen, const QString& message);
+    void stopSshTunnel(bool syncWait = false);
     void postVmAction(const QString& name,
                       const QString& action,
                       const QString& busyLabel,
@@ -275,6 +289,27 @@ private:
         QStringLiteral("--now"),
         QStringLiteral("omamox.service"),
     };
+
+    enum class TunnelState {
+        Idle,
+        Probing,
+        Connecting,
+        Ready,
+        Failed,
+    };
+
+    TunnelState m_tunnelState = TunnelState::Idle;
+    quint64 m_tunnelGen = 0;
+    QString m_tunnelSshHost;
+    QProcess* m_sshProc = nullptr;
+    QTimer m_tunnelReadyTimer;
+    int m_tunnelReadyChecks = 0;
+    bool m_tunnelTcpProbeInFlight = false;
+    QString m_tunnelLocalSockPath;
+    quint16 m_tunnelTcpPort = 0;
+    QString m_tunnelTcpToken;
+    QByteArray m_tunnelStderr;
+    QString m_sshProgram = QStringLiteral("ssh");
 
     // Must be last so in-flight requests are aborted before controller state is destroyed.
     ApiClient m_api;

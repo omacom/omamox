@@ -87,6 +87,43 @@ private slots:
         QCOMPARE(rArgs[4].toString(), QStringLiteral("mcp"));
         QCOMPARE(rArgs[5].toString(), QStringLiteral("--vm"));
         QCOMPARE(rArgs[6].toString(), QStringLiteral("dev-box"));
+
+        // Remote SSH host runs MCP over ssh -T -o BatchMode=yes <sshHost> omamox mcp --vm <vm>
+        QVariantMap sshHost;
+        sshHost.insert(QStringLiteral("id"), QStringLiteral("h2"));
+        sshHost.insert(QStringLiteral("name"), QStringLiteral("mbu-fd"));
+        sshHost.insert(QStringLiteral("isLocal"), false);
+        sshHost.insert(QStringLiteral("sshHost"), QStringLiteral("dhh@mbu-fd"));
+
+        const AgentCommandSpec claudeSsh = AgentChatController::buildCommand(
+            QStringLiteral("claude"), QStringLiteral("Hi"), QString(), QString(), vm, sshHost, QStringLiteral("/tmp/s.json"));
+        const QJsonObject sshSrv = QJsonDocument::fromJson(claudeSsh.mcpConfigJson.toUtf8())
+                                       .object()
+                                       .value(QStringLiteral("mcpServers")).toObject()
+                                       .value(QStringLiteral("omamox")).toObject();
+        QCOMPARE(sshSrv.value(QStringLiteral("command")).toString(), QStringLiteral("ssh"));
+        const QJsonArray sshArgs = sshSrv.value(QStringLiteral("args")).toArray();
+        QCOMPARE(sshArgs.size(), 8);
+        QCOMPARE(sshArgs[0].toString(), QStringLiteral("-T"));
+        QCOMPARE(sshArgs[1].toString(), QStringLiteral("-o"));
+        QCOMPARE(sshArgs[2].toString(), QStringLiteral("BatchMode=yes"));
+        QCOMPARE(sshArgs[3].toString(), QStringLiteral("dhh@mbu-fd"));
+        QCOMPARE(sshArgs[4].toString(), QStringLiteral("omamox"));
+        QCOMPARE(sshArgs[5].toString(), QStringLiteral("mcp"));
+        QCOMPARE(sshArgs[6].toString(), QStringLiteral("--vm"));
+        QCOMPARE(sshArgs[7].toString(), QStringLiteral("dev-box"));
+
+        const AgentCommandSpec codexSsh = AgentChatController::buildCommand(
+            QStringLiteral("codex"), QStringLiteral("Inspect"), QString(), QString(), vm, sshHost);
+        QVERIFY(codexSsh.args.contains(QStringLiteral("mcp_servers.omamox.command=\"ssh\"")));
+        QVERIFY(codexSsh.args.contains(
+            QStringLiteral("mcp_servers.omamox.args=[\"-T\",\"-o\",\"BatchMode=yes\",\"dhh@mbu-fd\",\"omamox\",\"mcp\",\"--vm\",\"dev-box\"]")));
+
+        const AgentCommandSpec agySsh = AgentChatController::buildCommand(
+            QStringLiteral("agy"), QStringLiteral("Status?"), QString(), QString(), vm, sshHost);
+        const int sshPrintIdx = agySsh.args.indexOf(QStringLiteral("--print"));
+        QVERIFY(sshPrintIdx >= 0 && sshPrintIdx + 1 < agySsh.args.size());
+        QVERIFY(agySsh.args[sshPrintIdx + 1].contains(QStringLiteral("ssh dhh@mbu-fd omamox exec dev-box")));
     }
 
     void buildCommandCodexAndCliAgents() {

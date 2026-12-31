@@ -18,6 +18,7 @@ QVariantMap HostConfig::toVariantMap() const {
     m.insert(QStringLiteral("id"), id);
     m.insert(QStringLiteral("name"), name);
     m.insert(QStringLiteral("isLocal"), isLocal);
+    m.insert(QStringLiteral("sshHost"), sshHost);
     m.insert(QStringLiteral("url"), url);
     m.insert(QStringLiteral("hasToken"), !token.isEmpty());
     m.insert(QStringLiteral("token"), token);
@@ -83,6 +84,15 @@ QString HostStore::defaultLocalTcpUrl() {
     return QStringLiteral("http://") + listen;
 }
 
+QString HostStore::deriveDisplayName(const QString& sshHost) {
+    const QString trimmed = sshHost.trimmed();
+    const qsizetype at = trimmed.lastIndexOf(QLatin1Char('@'));
+    if (at >= 0 && at + 1 < trimmed.size()) {
+        return trimmed.mid(at + 1);
+    }
+    return trimmed;
+}
+
 void HostStore::ensureLocalHost() {
     for (auto& h : m_hosts) {
         if (h.isLocal || h.id == QLatin1String("local")) {
@@ -145,6 +155,7 @@ bool HostStore::load() {
                 h.id = obj.value(QStringLiteral("id")).toString().trimmed();
                 h.name = obj.value(QStringLiteral("name")).toString().trimmed();
                 h.isLocal = obj.value(QStringLiteral("is_local")).toBool(h.id == QLatin1String("local"));
+                h.sshHost = obj.value(QStringLiteral("ssh_host")).toString().trimmed();
                 h.url = obj.value(QStringLiteral("url")).toString().trimmed();
                 h.token = obj.value(QStringLiteral("token")).toString().trimmed();
                 h.useTailscaleSsh = obj.value(QStringLiteral("use_tailscale_ssh")).toBool(false);
@@ -152,7 +163,13 @@ bool HostStore::load() {
                     h.id = h.isLocal ? QStringLiteral("local") : QUuid::createUuid().toString(QUuid::WithoutBraces);
                 }
                 if (h.name.isEmpty()) {
-                    h.name = h.isLocal ? QStringLiteral("Local") : h.url;
+                    if (h.isLocal) {
+                        h.name = QStringLiteral("Local");
+                    } else if (!h.sshHost.isEmpty()) {
+                        h.name = deriveDisplayName(h.sshHost);
+                    } else {
+                        h.name = h.url;
+                    }
                 }
                 if (m_activeHostId.isEmpty() && obj.value(QStringLiteral("default")).toBool(false)) {
                     m_activeHostId = h.id;
@@ -191,6 +208,9 @@ bool HostStore::save() const {
         obj.insert(QStringLiteral("id"), h.id);
         obj.insert(QStringLiteral("name"), h.name);
         obj.insert(QStringLiteral("is_local"), h.isLocal);
+        if (!h.sshHost.isEmpty()) {
+            obj.insert(QStringLiteral("ssh_host"), h.sshHost);
+        }
         if (!h.url.isEmpty()) {
             obj.insert(QStringLiteral("url"), h.url);
         }
@@ -242,7 +262,7 @@ HostConfig HostStore::activeHost() const {
             return h;
         }
     }
-    return m_hosts.isEmpty() ? HostConfig{QStringLiteral("local"), QStringLiteral("Local"), true, {}, {}, false} : m_hosts.first();
+    return m_hosts.isEmpty() ? HostConfig{QStringLiteral("local"), QStringLiteral("Local"), true, {}, {}, {}, false} : m_hosts.first();
 }
 
 bool HostStore::selectHost(const QString& id) {
@@ -255,35 +275,34 @@ bool HostStore::selectHost(const QString& id) {
     return false;
 }
 
-HostConfig HostStore::addRemoteHost(const QString& name, const QString& url, const QString& token, bool useTailscaleSsh) {
+HostConfig HostStore::addRemoteHost(const QString& sshHost, const QString& name) {
+    const QString target = sshHost.trimmed();
     HostConfig h;
     h.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    h.name = name.trimmed().isEmpty() ? url.trimmed() : name.trimmed();
     h.isLocal = false;
-    h.url = url.trimmed();
-    while (h.url.endsWith(QLatin1Char('/'))) {
-        h.url.chop(1);
-    }
-    h.token = token.trimmed();
-    h.useTailscaleSsh = useTailscaleSsh;
+    h.sshHost = target;
+    h.name = name.trimmed().isEmpty() ? deriveDisplayName(target) : name.trimmed();
     m_hosts.append(h);
     save();
     return h;
 }
 
-bool HostStore::updateHost(const QString& id, const QString& name, const QString& url, const QString& token, bool useTailscaleSsh) {
+bool HostStore::updateHost(const QString& id, const QString& sshHost, const QString& name) {
+    const QString target = sshHost.trimmed();
     for (HostConfig& h : m_hosts) {
         if (h.id == id) {
-            if (!name.trimmed().isEmpty()) {
-                h.name = name.trimmed();
-            }
             if (!h.isLocal) {
-                h.url = url.trimmed();
-                while (h.url.endsWith(QLatin1Char('/'))) {
-                    h.url.chop(1);
+                if (!target.isEmpty()) {
+                    h.sshHost = target;
+                    h.url.clear();
+                    h.token.clear();
+                    h.useTailscaleSsh = false;
                 }
-                h.token = token.trimmed();
-                h.useTailscaleSsh = useTailscaleSsh;
+                h.name = name.trimmed().isEmpty()
+                    ? (!h.sshHost.isEmpty() ? deriveDisplayName(h.sshHost) : h.url)
+                    : name.trimmed();
+            } else if (!name.trimmed().isEmpty()) {
+                h.name = name.trimmed();
             }
             save();
             return true;

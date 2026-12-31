@@ -9,6 +9,8 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
 #include <sys/stat.h>
@@ -96,13 +98,18 @@ private slots:
         QCOMPARE(store.hosts().size(), 1);
         QVERIFY(store.hosts().first().isLocal);
 
-        const HostConfig remote = store.addRemoteHost(
-            QStringLiteral("DevHost"),
-            QStringLiteral("https://devhost.tail32f559.ts.net/"),
-            QStringLiteral("secret-bearer-token"),
-            true);
-        QCOMPARE(remote.url, QStringLiteral("https://devhost.tail32f559.ts.net"));
-        QVERIFY(store.selectHost(remote.id));
+        // Derived display name when name is blank
+        const HostConfig derived = store.addRemoteHost(QStringLiteral("dhh@mbu-fd"));
+        QCOMPARE(derived.sshHost, QStringLiteral("dhh@mbu-fd"));
+        QCOMPARE(derived.name, QStringLiteral("mbu-fd"));
+        QVERIFY(derived.isRemoteSsh());
+        QCOMPARE(derived.toVariantMap().value(QStringLiteral("sshHost")).toString(), QStringLiteral("dhh@mbu-fd"));
+
+        // Explicit display name
+        const HostConfig named = store.addRemoteHost(QStringLiteral("mbu-fd"), QStringLiteral("Studio Box"));
+        QCOMPARE(named.sshHost, QStringLiteral("mbu-fd"));
+        QCOMPARE(named.name, QStringLiteral("Studio Box"));
+        QVERIFY(store.selectHost(derived.id));
         QVERIFY(store.save());
 
         // Check strict 0600 permissions
@@ -112,17 +119,76 @@ private slots:
 
         // Reload in fresh HostStore
         HostStore reloaded(cfgPath);
-        QCOMPARE(reloaded.hosts().size(), 2);
-        QCOMPARE(reloaded.activeHostId(), remote.id);
-        QCOMPARE(reloaded.activeHost().name, QStringLiteral("DevHost"));
+        QCOMPARE(reloaded.hosts().size(), 3);
+        QCOMPARE(reloaded.activeHostId(), derived.id);
+        QCOMPARE(reloaded.activeHost().name, QStringLiteral("mbu-fd"));
+        QCOMPARE(reloaded.activeHost().sshHost, QStringLiteral("dhh@mbu-fd"));
+        QVERIFY(reloaded.activeHost().isRemoteSsh());
+
+        // Update host with blank name re-derives display name
+        QVERIFY(reloaded.updateHost(derived.id, QStringLiteral("root@workstation"), QString()));
+        QCOMPARE(reloaded.activeHost().sshHost, QStringLiteral("root@workstation"));
+        QCOMPARE(reloaded.activeHost().name, QStringLiteral("workstation"));
+
+        // Cannot remove local host; can remove remote hosts
+        QVERIFY(!reloaded.removeHost(QStringLiteral("local")));
+        QVERIFY(reloaded.removeHost(derived.id));
+        QVERIFY(reloaded.removeHost(named.id));
+        QCOMPARE(reloaded.hosts().size(), 1);
+        QCOMPARE(reloaded.activeHostId(), QStringLiteral("local"));
+    }
+
+    void hostStoreBackwardCompatLegacyUrl() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString cfgPath = tmp.filePath(QStringLiteral("omamox/hosts.json"));
+        QVERIFY(QDir().mkpath(QFileInfo(cfgPath).dir().absolutePath()));
+
+        const QByteArray legacyJson =
+            "{\n"
+            "  \"active_host_id\": \"legacy-1\",\n"
+            "  \"hosts\": [\n"
+            "    { \"id\": \"local\", \"name\": \"Local\", \"is_local\": true },\n"
+            "    {\n"
+            "      \"id\": \"legacy-1\",\n"
+            "      \"name\": \"DevHost\",\n"
+            "      \"is_local\": false,\n"
+            "      \"url\": \"https://devhost.tail32f559.ts.net\",\n"
+            "      \"token\": \"secret-bearer-token\",\n"
+            "      \"use_tailscale_ssh\": true\n"
+            "    }\n"
+            "  ]\n"
+            "}\n";
+        {
+            QFile f(cfgPath);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QCOMPARE(f.write(legacyJson), legacyJson.size());
+        }
+
+        HostStore store(cfgPath);
+        QCOMPARE(store.hosts().size(), 2);
+        QCOMPARE(store.activeHostId(), QStringLiteral("legacy-1"));
+        QVERIFY(!store.activeHost().isRemoteSsh());
+        QVERIFY(store.activeHost().sshHost.isEmpty());
+        QCOMPARE(store.activeHost().url, QStringLiteral("https://devhost.tail32f559.ts.net"));
+        QCOMPARE(store.activeHost().token, QStringLiteral("secret-bearer-token"));
+        QVERIFY(store.activeHost().useTailscaleSsh);
+
+        // Saving preserves legacy fields until migrated
+        QVERIFY(store.save());
+        HostStore reloaded(cfgPath);
+        QCOMPARE(reloaded.activeHost().url, QStringLiteral("https://devhost.tail32f559.ts.net"));
         QCOMPARE(reloaded.activeHost().token, QStringLiteral("secret-bearer-token"));
         QVERIFY(reloaded.activeHost().useTailscaleSsh);
 
-        // Cannot remove local host; can remove remote host
-        QVERIFY(!reloaded.removeHost(QStringLiteral("local")));
-        QVERIFY(reloaded.removeHost(remote.id));
-        QCOMPARE(reloaded.hosts().size(), 1);
-        QCOMPARE(reloaded.activeHostId(), QStringLiteral("local"));
+        // Updating with an SSH host migrates off legacy URL fields
+        QVERIFY(reloaded.updateHost(QStringLiteral("legacy-1"), QStringLiteral("dhh@devhost"), QString()));
+        QVERIFY(reloaded.activeHost().isRemoteSsh());
+        QCOMPARE(reloaded.activeHost().sshHost, QStringLiteral("dhh@devhost"));
+        QCOMPARE(reloaded.activeHost().name, QStringLiteral("devhost"));
+        QVERIFY(reloaded.activeHost().url.isEmpty());
+        QVERIFY(reloaded.activeHost().token.isEmpty());
+        QVERIFY(!reloaded.activeHost().useTailscaleSsh);
     }
 
     void apiClientParseChunkedAndContentLength() {
@@ -338,6 +404,201 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(sawUpdatePost, 3000);
         QVERIFY(controller.pullActive());
         QCOMPARE(controller.pullName(), QStringLiteral("omarchy-cloud-2026.12.28.559"));
+    }
+
+    void controllerRemoteSshCommandsAndTunnels() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString cfgPath = tmp.filePath(QStringLiteral("hosts.json"));
+
+        // Start a mock Unix socket daemon
+        const QString realSock = tmp.filePath(QStringLiteral("remote-real.sock"));
+        QLocalServer unixServer;
+        QVERIFY(unixServer.listen(realSock));
+        QObject::connect(&unixServer, &QLocalServer::newConnection, &unixServer, [&]() {
+            QLocalSocket* conn = unixServer.nextPendingConnection();
+            auto buf = std::make_shared<QByteArray>();
+            QObject::connect(conn, &QLocalSocket::readyRead, conn, [conn, buf]() {
+                buf->append(conn->readAll());
+                if (!buf->contains("\r\n\r\n")) return;
+                const QByteArray firstLine = buf->left(buf->indexOf("\r\n"));
+                QByteArray body = "[]";
+                if (firstLine.startsWith("GET /api/v1/host ")) {
+                    body = "{\"hostname\":\"mbu-fd\",\"cpu_cores\":16}";
+                } else if (firstLine.startsWith("GET /api/v1/vms ")) {
+                    body = "[{\"name\":\"dev-box\",\"state\":\"running\",\"os_type\":\"linux\"}]";
+                } else if (firstLine.startsWith("GET /api/v1/pool ") ||
+                           firstLine.startsWith("GET /api/v1/defaults ") ||
+                           firstLine.startsWith("GET /api/v1/images/updates")) {
+                    body = "{}";
+                }
+                const QByteArray resp =
+                    "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: application/json\r\n"
+                    "Content-Length: " + QByteArray::number(body.size()) + "\r\n"
+                    "Connection: close\r\n\r\n" + body;
+                conn->write(resp);
+                conn->flush();
+                conn->disconnectFromServer();
+            });
+        });
+
+        // Mock ssh script: handles probe (-T) and Unix socket forward (-N -L localSock:remoteSock)
+        const QString fakeSsh = tmp.filePath(QStringLiteral("fake-ssh.sh"));
+        {
+            QFile f(fakeSsh);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            const QByteArray script =
+                "#!/bin/sh\n"
+                "if [ \"$1\" = \"-T\" ]; then\n"
+                "  printf 'sock:/run/user/1000/omamox/omamoxd.sock\\n'\n"
+                "  exit 0\n"
+                "fi\n"
+                "if [ \"$1\" = \"-N\" ]; then\n"
+                "  prev=''\n"
+                "  for a in \"$@\"; do\n"
+                "    if [ \"$prev\" = \"-L\" ]; then\n"
+                "      local_sock=\"${a%%:*}\"\n"
+                "      ln -sf \"" + realSock.toUtf8() + "\" \"$local_sock\"\n"
+                "    fi\n"
+                "    prev=\"$a\"\n"
+                "  done\n"
+                "  sleep 30\n"
+                "  exit 0\n"
+                "fi\n"
+                "exit 1\n";
+            f.write(script);
+            f.close();
+            QVERIFY(QFile::setPermissions(fakeSsh, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        }
+
+        OmamoxController controller(cfgPath, /*autoStartPolling=*/false);
+        controller.setSshProgram(fakeSsh);
+
+        // Local command check
+        QVariantMap vm{{QStringLiteral("name"), QStringLiteral("dev-box")}, {QStringLiteral("state"), QStringLiteral("running")}};
+        QCOMPARE(controller.gliffCommandForVm(vm), QStringLiteral("omamox control dev-box"));
+
+        // Add remote SSH host -> automatically probes, forwards Unix socket, and fetches /api/v1/host + /api/v1/vms
+        controller.addHost(QStringLiteral("dhh@mbu-fd"));
+        QTRY_VERIFY_WITH_TIMEOUT(controller.connected(), 4000);
+        QCOMPARE(controller.hostInfo().value(QStringLiteral("hostname")).toString(), QStringLiteral("mbu-fd"));
+        QTRY_COMPARE_WITH_TIMEOUT(controller.vms().size(), 1, 3000);
+
+        // Verify remote SSH commands & desktopSpec
+        QCOMPARE(controller.sshCommandForVm(vm), QStringLiteral("ssh -t dhh@mbu-fd omamox ssh dev-box"));
+        QCOMPARE(controller.gliffCommandForVm(vm), QStringLiteral("ssh -t dhh@mbu-fd omamox control dev-box"));
+
+        const QVariantMap termSsh = controller.terminalCommand(QStringLiteral("dev-box"), QStringLiteral("ssh"));
+        QCOMPARE(termSsh.value(QStringLiteral("program")).toString(), QStringLiteral("ssh"));
+        QCOMPARE(termSsh.value(QStringLiteral("args")).toStringList(),
+                 (QStringList{QStringLiteral("-tt"), QStringLiteral("-o"), QStringLiteral("ConnectTimeout=8"),
+                              QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=15"),
+                              QStringLiteral("dhh@mbu-fd"), QStringLiteral("omamox"), QStringLiteral("ssh"), QStringLiteral("dev-box")}));
+
+        const QVariantMap termSerial = controller.terminalCommand(QStringLiteral("dev-box"), QStringLiteral("serial"));
+        QCOMPARE(termSerial.value(QStringLiteral("program")).toString(), QStringLiteral("ssh"));
+        QCOMPARE(termSerial.value(QStringLiteral("args")).toStringList(),
+                 (QStringList{QStringLiteral("-tt"), QStringLiteral("-o"), QStringLiteral("ConnectTimeout=8"),
+                              QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=15"),
+                              QStringLiteral("dhh@mbu-fd"), QStringLiteral("omamox"), QStringLiteral("ssh"), QStringLiteral("--serial"), QStringLiteral("dev-box")}));
+
+        const QVariantMap desk = controller.desktopSpec(QStringLiteral("dev-box"));
+        QCOMPARE(desk.value(QStringLiteral("gliffProgram")).toString(), QStringLiteral("ssh"));
+        const QStringList gliffArgs = desk.value(QStringLiteral("gliffArgs")).toStringList();
+        QCOMPARE(gliffArgs.size(), 9);
+        QCOMPARE(gliffArgs[7], QStringLiteral("dhh@mbu-fd"));
+        QVERIFY(gliffArgs[8].contains(QStringLiteral("omamox-dev-box")));
+        QVERIFY(gliffArgs[8].contains(QStringLiteral("gliff-server --stdio --headless")));
+
+        // Verify SSH probe error reporting strips benign host-key warning
+        const QString failSsh = tmp.filePath(QStringLiteral("fail-ssh.sh"));
+        {
+            QFile f(failSsh);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write("#!/bin/sh\n"
+                    "echo \"Warning: Permanently added 'bad-host' (ED25519) to the list of known hosts.\" >&2\n"
+                    "echo \"Permission denied (publickey).\" >&2\n"
+                    "exit 255\n");
+            f.close();
+            QVERIFY(QFile::setPermissions(failSsh, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        }
+        controller.setSshProgram(failSsh);
+        controller.addHost(QStringLiteral("bad-host"));
+        QTRY_VERIFY_WITH_TIMEOUT(controller.connectionError().contains(QStringLiteral("Permission denied (publickey).")), 3000);
+        QVERIFY(!controller.connected());
+        QVERIFY(!controller.connectionError().contains(QStringLiteral("Permanently added")));
+    }
+
+    void controllerRemoteSshTcpTunnelAndVncFallback() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString cfgPath = tmp.filePath(QStringLiteral("hosts.json"));
+
+        // Mock ssh script returning tcp:<token> and running a tiny Python HTTP listener on the chosen local port
+        const QString fakeTcpSsh = tmp.filePath(QStringLiteral("fake-tcp-ssh.sh"));
+        {
+            QFile f(fakeTcpSsh);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(
+                "#!/bin/sh\n"
+                "if [ \"$1\" = \"-T\" ]; then\n"
+                "  printf 'tcp:tok-abc-123\\n'\n"
+                "  exit 0\n"
+                "fi\n"
+                "if [ \"$1\" = \"-N\" ]; then\n"
+                "  prev=''\n"
+                "  port=''\n"
+                "  for a in \"$@\"; do\n"
+                "    if [ \"$prev\" = \"-L\" ]; then\n"
+                "      port=$(printf '%s' \"$a\" | cut -d: -f2)\n"
+                "    fi\n"
+                "    prev=\"$a\"\n"
+                "  done\n"
+                "  exec python3 -c '\n"
+                "import http.server, sys\n"
+                "port = int(sys.argv[1])\n"
+                "class H(http.server.BaseHTTPRequestHandler):\n"
+                "    def do_GET(self):\n"
+                "        if self.headers.get(\"Authorization\") != \"Bearer tok-abc-123\":\n"
+                "            self.send_response(401)\n"
+                "            self.end_headers()\n"
+                "            return\n"
+                "        body = b\"[]\"\n"
+                "        if self.path == \"/api/v1/host\":\n"
+                "            body = b\"{\\\"hostname\\\":\\\"tcp-host\\\",\\\"cpu_cores\\\":8}\"\n"
+                "        elif self.path == \"/api/v1/vms\":\n"
+                "            body = b\"[{\\\"name\\\":\\\"win-box\\\",\\\"state\\\":\\\"running\\\",\\\"os_type\\\":\\\"windows\\\"}]\"\n"
+                "        elif self.path in (\"/api/v1/pool\", \"/api/v1/defaults\", \"/api/v1/images/updates\"):\n"
+                "            body = b\"{}\"\n"
+                "        self.send_response(200)\n"
+                "        self.send_header(\"Content-Type\", \"application/json\")\n"
+                "        self.send_header(\"Content-Length\", str(len(body)))\n"
+                "        self.end_headers()\n"
+                "        self.wfile.write(body)\n"
+                "    def log_message(self, *args): pass\n"
+                "http.server.HTTPServer((\"127.0.0.1\", port), H).serve_forever()\n"
+                "' \"$port\"\n"
+                "fi\n"
+                "exit 1\n");
+            f.close();
+            QVERIFY(QFile::setPermissions(fakeTcpSsh, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        }
+
+        OmamoxController controller(cfgPath, /*autoStartPolling=*/false);
+        controller.setSshProgram(fakeTcpSsh);
+        controller.addHost(QStringLiteral("dhh@tcp-box"));
+
+        QTRY_VERIFY_WITH_TIMEOUT(controller.connected(), 5000);
+        QCOMPARE(controller.hostInfo().value(QStringLiteral("hostname")).toString(), QStringLiteral("tcp-host"));
+        QTRY_COMPARE_WITH_TIMEOUT(controller.vms().size(), 1, 3000);
+
+        const QVariantMap desk = controller.desktopSpec(QStringLiteral("win-box"));
+        QVERIFY(desk.value(QStringLiteral("preferVnc")).toBool());
+        const QString vncUrl = desk.value(QStringLiteral("vncWsUrl")).toString();
+        QVERIFY(vncUrl.startsWith(QStringLiteral("ws://127.0.0.1:")));
+        QVERIFY(vncUrl.endsWith(QStringLiteral("/api/v1/vms/win-box/ws/vnc")));
+        QCOMPARE(desk.value(QStringLiteral("vncToken")).toString(), QStringLiteral("tok-abc-123"));
     }
 };
 

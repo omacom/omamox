@@ -11,10 +11,12 @@ struct HostConfig {
     QString id;
     QString name;
     bool isLocal = false;
-    QString url;            // Remote HTTPS/HTTP URL (empty for auto-discovered local host)
-    QString token;          // Optional Bearer token
+    QString sshHost;        // Remote SSH host (e.g. "mbu-fd" or "dhh@mbu-fd")
+    QString url;            // Legacy remote HTTPS/HTTP URL (kept for backward compatibility)
+    QString token;          // Legacy optional Bearer token
     bool useTailscaleSsh = false;
 
+    bool isRemoteSsh() const { return !isLocal && !sshHost.isEmpty(); }
     QVariantMap toVariantMap() const;
 };
 
@@ -26,6 +28,7 @@ public:
     static QString discoverLocalSocketPath();
     static QString discoverLocalApiToken();
     static QString defaultLocalTcpUrl();
+    static QString deriveDisplayName(const QString& sshHost);
 
     bool load();
     bool save() const;
@@ -37,8 +40,8 @@ public:
     HostConfig activeHost() const;
     bool selectHost(const QString& id);
 
-    HostConfig addRemoteHost(const QString& name, const QString& url, const QString& token, bool useTailscaleSsh);
-    bool updateHost(const QString& id, const QString& name, const QString& url, const QString& token, bool useTailscaleSsh);
+    HostConfig addRemoteHost(const QString& sshHost, const QString& name = QString());
+    bool updateHost(const QString& id, const QString& sshHost, const QString& name = QString());
     bool removeHost(const QString& id);
 
     QString configPath() const { return m_configPath; }

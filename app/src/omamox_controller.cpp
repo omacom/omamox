@@ -1,20 +1,26 @@
 #include "omamox_controller.h"
 
 #include <QClipboard>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QHostAddress>
 #include <QKeyEvent>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QStandardPaths>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QUrl>
 #include <algorithm>
 #include <memory>
+#include <utility>
 
 namespace omamox {
 
@@ -60,6 +66,63 @@ QString urlEncodeSegment(const QString& segment) {
     return QString::fromUtf8(QUrl::toPercentEncoding(segment));
 }
 
+bool isValidSshHost(const QString& sshHost) {
+    if (sshHost.isEmpty() || sshHost.startsWith(QLatin1Char('-'))) {
+        return false;
+    }
+    for (const QChar c : sshHost) {
+        if (c.isSpace() || c.unicode() < 0x20) {
+            return false;
+        }
+    }
+    return true;
+}
+
+QString shellArg(const QString& s) {
+    static const QRegularExpression safeRe(QStringLiteral("^[A-Za-z0-9._:@/-]+$"));
+    if (safeRe.match(s).hasMatch()) {
+        return s;
+    }
+    QString quoted = s;
+    quoted.replace(QLatin1Char('\''), QStringLiteral("'\\''"));
+    return QLatin1Char('\'') + quoted + QLatin1Char('\'');
+}
+
+QString makeTunnelSocketPath(quint64 tunnelGen) {
+    const QString name = QStringLiteral("omamox-ssh-%1-%2.sock")
+        .arg(QCoreApplication::applicationPid())
+        .arg(tunnelGen);
+    const QString xdg = qEnvironmentVariable("XDG_RUNTIME_DIR").trimmed();
+    if (!xdg.isEmpty() && QFileInfo(xdg).isDir()) {
+        const QString candidate = QDir(xdg).filePath(name);
+        if (candidate.toUtf8().size() < 100) {
+            return candidate;
+        }
+    }
+    return QDir::temp().filePath(name);
+}
+
+QString summarizeSshError(const QString& sshHost, const QByteArray& stderrBytes, const QString& fallback) {
+    const QString text = QString::fromUtf8(stderrBytes);
+    QString detail;
+    const QStringList lines = text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    for (qsizetype i = lines.size() - 1; i >= 0; --i) {
+        const QString line = lines.at(i).trimmed();
+        if (line.isEmpty() || line.startsWith(QStringLiteral("Warning: Permanently added"))) {
+            continue;
+        }
+        detail = line;
+        break;
+    }
+    if (detail.isEmpty()) {
+        return fallback;
+    }
+    if (detail.size() > 180) {
+        detail = detail.left(180) + QStringLiteral("…");
+    }
+    return QStringLiteral("SSH to %1 failed: %2").arg(sshHost, detail);
+}
+
 } // namespace
 
 OmamoxController::OmamoxController(const QString& hostsConfigPath, bool autoStartPolling, QObject* parent)
@@ -76,6 +139,11 @@ OmamoxController::OmamoxController(const QString& hostsConfigPath, bool autoStar
     m_toastTimer.setInterval(4200);
     connect(&m_toastTimer, &QTimer::timeout, this, &OmamoxController::clearToast);
 
+    m_tunnelReadyTimer.setInterval(80);
+    connect(&m_tunnelReadyTimer, &QTimer::timeout, this, [this]() {
+        checkSshTunnelReady(m_generation, m_tunnelGen);
+    });
+
     if (m_hostStore.isCorrupt()) {
         showToast(m_hostStore.lastError(), true);
     }
@@ -88,6 +156,10 @@ OmamoxController::OmamoxController(const QString& hostsConfigPath, bool autoStar
         refreshAll();
         m_pollTimer.start();
     }
+}
+
+OmamoxController::~OmamoxController() {
+    stopSshTunnel(/*syncWait=*/true);
 }
 
 bool OmamoxController::eventFilter(QObject* watched, QEvent* event) {
@@ -112,7 +184,275 @@ bool OmamoxController::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void OmamoxController::applyTargetHost() {
-    m_api.setTarget(m_hostStore.activeHost());
+    const HostConfig host = m_hostStore.activeHost();
+    if (!host.isRemoteSsh()) {
+        stopSshTunnel(false);
+    }
+    m_api.setTarget(host);
+}
+
+void OmamoxController::setSshProgram(const QString& program) {
+    m_sshProgram = program.trimmed().isEmpty() ? QStringLiteral("ssh") : program.trimmed();
+}
+
+void OmamoxController::stopSshTunnel(bool syncWait) {
+    ++m_tunnelGen;
+    m_tunnelReadyTimer.stop();
+    m_tunnelReadyChecks = 0;
+    m_tunnelTcpProbeInFlight = false;
+    m_tunnelState = TunnelState::Idle;
+    m_tunnelSshHost.clear();
+    m_tunnelTcpPort = 0;
+    m_tunnelTcpToken.clear();
+    m_tunnelStderr.clear();
+
+    const QString oldSock = std::exchange(m_tunnelLocalSockPath, QString());
+    if (!oldSock.isEmpty()) {
+        QFile::remove(oldSock);
+    }
+
+    QProcess* p = std::exchange(m_sshProc, nullptr);
+    if (!p) return;
+    p->disconnect();
+    if (p->state() != QProcess::NotRunning) {
+        p->terminate();
+        if (syncWait) {
+            if (!p->waitForFinished(300)) {
+                p->kill();
+                p->waitForFinished(300);
+            }
+            if (!oldSock.isEmpty()) QFile::remove(oldSock);
+            delete p;
+            return;
+        }
+        QObject::connect(p, &QProcess::finished, p, [p, oldSock]() {
+            if (!oldSock.isEmpty()) QFile::remove(oldSock);
+            p->deleteLater();
+        });
+        QTimer::singleShot(500, p, [p]() {
+            if (p->state() != QProcess::NotRunning) p->kill();
+        });
+        return;
+    }
+    if (syncWait) delete p;
+    else p->deleteLater();
+}
+
+void OmamoxController::failSshTunnel(quint64 gen, const QString& message) {
+    if (gen != m_generation) return;
+    stopSshTunnel(false);
+    m_tunnelState = TunnelState::Failed;
+    m_hostPollInFlight = false;
+    setLoading(false);
+    const bool changed = m_connected || m_connectionError != message;
+    m_connected = false;
+    m_connectionError = message;
+    if (changed) {
+        emit connectionChanged();
+    }
+}
+
+void OmamoxController::startSshTunnel(const HostConfig& host, quint64 gen) {
+    stopSshTunnel(false);
+    if (!isValidSshHost(host.sshHost)) {
+        failSshTunnel(gen, QStringLiteral("Invalid SSH host: %1").arg(host.sshHost));
+        return;
+    }
+
+    const quint64 tunnelGen = m_tunnelGen;
+    m_tunnelState = TunnelState::Probing;
+    m_tunnelSshHost = host.sshHost;
+    m_api.setTarget(host);
+
+    setLoading(true);
+    const QString connectingMsg = QStringLiteral("Connecting over SSH to %1…").arg(host.sshHost);
+    if (m_connected || m_connectionError != connectingMsg) {
+        m_connected = false;
+        m_connectionError = connectingMsg;
+        emit connectionChanged();
+    }
+
+    auto* probe = new QProcess(this);
+    m_sshProc = probe;
+
+    static const QString probeScript = QStringLiteral(
+        "if [ -S \"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/omamox/omamoxd.sock\" ]; then "
+        "printf \"sock:%s\\n\" \"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/omamox/omamoxd.sock\"; "
+        "elif [ -S /run/omamox/omamoxd.sock ]; then "
+        "printf \"sock:/run/omamox/omamoxd.sock\\n\"; "
+        "else printf \"tcp:%s\\n\" \"$(cat \"${OMAMOX_DATA_DIR:-$HOME/.local/share/omamox}/keys/api.token\" 2>/dev/null || true)\"; fi");
+
+    connect(probe, &QProcess::finished, this, [this, probe, host, gen, tunnelGen](int exitCode, QProcess::ExitStatus status) {
+        const QByteArray stdoutBytes = probe->readAllStandardOutput();
+        const QByteArray stderrBytes = probe->readAllStandardError();
+        if (probe == m_sshProc) m_sshProc = nullptr;
+        probe->deleteLater();
+        if (tunnelGen != m_tunnelGen) return;
+
+        if (status != QProcess::NormalExit || exitCode != 0) {
+            failSshTunnel(gen, summarizeSshError(
+                host.sshHost, stderrBytes,
+                QStringLiteral("SSH probe to %1 failed (exit %2)").arg(host.sshHost).arg(exitCode)));
+            return;
+        }
+
+        const QStringList lines = QString::fromUtf8(stdoutBytes).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        for (qsizetype i = lines.size() - 1; i >= 0; --i) {
+            const QString line = lines.at(i).trimmed();
+            if (line.startsWith(QStringLiteral("sock:"))) {
+                const QString remoteSock = line.mid(5).trimmed();
+                if (!remoteSock.isEmpty()) {
+                    m_tunnelLocalSockPath = makeTunnelSocketPath(tunnelGen);
+                    QFile::remove(m_tunnelLocalSockPath);
+                    launchSshTunnelProcess(
+                        host,
+                        QStringLiteral("%1:%2").arg(m_tunnelLocalSockPath, remoteSock),
+                        {QStringLiteral("-o"), QStringLiteral("StreamLocalBindUnlink=yes")},
+                        gen,
+                        tunnelGen);
+                    return;
+                }
+            }
+            if (line.startsWith(QStringLiteral("tcp:"))) {
+                QTcpServer portPicker;
+                if (!portPicker.listen(QHostAddress::LocalHost, 0)) {
+                    failSshTunnel(gen, QStringLiteral("Failed to allocate local TCP port for SSH tunnel"));
+                    return;
+                }
+                m_tunnelTcpPort = portPicker.serverPort();
+                m_tunnelTcpToken = line.mid(4).trimmed();
+                portPicker.close();
+                launchSshTunnelProcess(
+                    host,
+                    QStringLiteral("127.0.0.1:%1:127.0.0.1:8090").arg(m_tunnelTcpPort),
+                    {},
+                    gen,
+                    tunnelGen);
+                return;
+            }
+        }
+
+        failSshTunnel(gen, summarizeSshError(
+            host.sshHost, stderrBytes,
+            QStringLiteral("Unexpected SSH probe response from %1").arg(host.sshHost)));
+    });
+
+    connect(probe, &QProcess::errorOccurred, this, [this, probe, host, gen, tunnelGen](QProcess::ProcessError err) {
+        if (err != QProcess::FailedToStart) return;
+        if (probe == m_sshProc) m_sshProc = nullptr;
+        const QString errStr = probe->errorString();
+        probe->deleteLater();
+        if (tunnelGen != m_tunnelGen) return;
+        failSshTunnel(gen, QStringLiteral("Failed to launch ssh for %1: %2").arg(host.sshHost, errStr));
+    });
+
+    probe->start(m_sshProgram, {
+        QStringLiteral("-T"),
+        QStringLiteral("-o"), QStringLiteral("BatchMode=yes"),
+        QStringLiteral("-o"), QStringLiteral("ConnectTimeout=6"),
+        QStringLiteral("-o"), QStringLiteral("StrictHostKeyChecking=accept-new"),
+        host.sshHost,
+        probeScript,
+    });
+}
+
+void OmamoxController::launchSshTunnelProcess(const HostConfig& host,
+                                              const QString& forwardSpec,
+                                              const QStringList& extraArgs,
+                                              quint64 gen,
+                                              quint64 tunnelGen) {
+    QStringList args{
+        QStringLiteral("-N"),
+        QStringLiteral("-o"), QStringLiteral("BatchMode=yes"),
+        QStringLiteral("-o"), QStringLiteral("ConnectTimeout=6"),
+        QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=15"),
+        QStringLiteral("-o"), QStringLiteral("ExitOnForwardFailure=yes"),
+    };
+    args.append(extraArgs);
+    args << QStringLiteral("-L") << forwardSpec << host.sshHost;
+
+    auto* proc = new QProcess(this);
+    m_sshProc = proc;
+    m_tunnelState = TunnelState::Connecting;
+    m_tunnelReadyChecks = 0;
+    m_tunnelTcpProbeInFlight = false;
+    m_tunnelStderr.clear();
+
+    connect(proc, &QProcess::readyReadStandardError, this, [this, proc, tunnelGen]() {
+        if (tunnelGen != m_tunnelGen) return;
+        m_tunnelStderr += proc->readAllStandardError();
+        if (m_tunnelStderr.size() > 4096) {
+            m_tunnelStderr = m_tunnelStderr.right(4096);
+        }
+    });
+
+    connect(proc, &QProcess::finished, this, [this, proc, host, gen, tunnelGen](int exitCode, QProcess::ExitStatus status) {
+        m_tunnelStderr += proc->readAllStandardError();
+        if (proc == m_sshProc) m_sshProc = nullptr;
+        proc->deleteLater();
+        if (tunnelGen != m_tunnelGen) return;
+        const QString fallback = (status == QProcess::NormalExit && exitCode == 0)
+            ? QStringLiteral("SSH tunnel to %1 closed").arg(host.sshHost)
+            : QStringLiteral("SSH tunnel to %1 failed (exit %2)").arg(host.sshHost).arg(exitCode);
+        failSshTunnel(gen, summarizeSshError(host.sshHost, m_tunnelStderr, fallback));
+    });
+
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, host, gen, tunnelGen](QProcess::ProcessError err) {
+        if (err != QProcess::FailedToStart) return;
+        if (proc == m_sshProc) m_sshProc = nullptr;
+        const QString errStr = proc->errorString();
+        proc->deleteLater();
+        if (tunnelGen != m_tunnelGen) return;
+        failSshTunnel(gen, QStringLiteral("Failed to launch ssh tunnel to %1: %2").arg(host.sshHost, errStr));
+    });
+
+    proc->start(m_sshProgram, args);
+    m_tunnelReadyTimer.start();
+}
+
+void OmamoxController::checkSshTunnelReady(quint64 gen, quint64 tunnelGen) {
+    if (tunnelGen != m_tunnelGen || m_tunnelState != TunnelState::Connecting) {
+        m_tunnelReadyTimer.stop();
+        return;
+    }
+
+    if (++m_tunnelReadyChecks > 100) {
+        failSshTunnel(gen, QStringLiteral("Timed out waiting for SSH tunnel to %1").arg(m_tunnelSshHost));
+        return;
+    }
+
+    if (!m_tunnelLocalSockPath.isEmpty()) {
+        if (QFileInfo::exists(m_tunnelLocalSockPath)) {
+            m_tunnelReadyTimer.stop();
+            m_tunnelState = TunnelState::Ready;
+            m_api.setTarget(m_hostStore.activeHost(), m_tunnelLocalSockPath);
+            fetchAllForTarget(gen);
+        }
+        return;
+    }
+
+    if (m_tunnelTcpPort != 0 && !m_tunnelTcpProbeInFlight) {
+        m_tunnelTcpProbeInFlight = true;
+        auto* probe = new QTcpSocket(this);
+        connect(probe, &QTcpSocket::connected, this, [this, probe, gen, tunnelGen]() {
+            probe->abort();
+            probe->deleteLater();
+            if (tunnelGen != m_tunnelGen || m_tunnelState != TunnelState::Connecting) return;
+            m_tunnelTcpProbeInFlight = false;
+            m_tunnelReadyTimer.stop();
+            m_tunnelState = TunnelState::Ready;
+            m_api.setTarget(m_hostStore.activeHost(),
+                            QString(),
+                            QStringLiteral("http://127.0.0.1:%1").arg(m_tunnelTcpPort),
+                            m_tunnelTcpToken);
+            fetchAllForTarget(gen);
+        });
+        connect(probe, &QTcpSocket::errorOccurred, this, [this, probe, tunnelGen](QAbstractSocket::SocketError) {
+            probe->deleteLater();
+            if (tunnelGen == m_tunnelGen) m_tunnelTcpProbeInFlight = false;
+        });
+        probe->connectToHost(QHostAddress::LocalHost, m_tunnelTcpPort);
+    }
 }
 
 void OmamoxController::selectHost(const QString& id) {
@@ -125,9 +465,11 @@ void OmamoxController::selectHost(const QString& id) {
     if (!m_hostStore.save()) {
         showToast(m_hostStore.lastError(), true);
     }
-    applyTargetHost();
 
     ++m_generation;
+    stopSshTunnel(false);
+    applyTargetHost();
+
     m_hostPollInFlight = false;
     clearBusy();
     m_connected = false;
@@ -169,13 +511,13 @@ void OmamoxController::selectHost(const QString& id) {
     refreshAll();
 }
 
-void OmamoxController::addHost(const QString& name, const QString& url, const QString& token, bool useTailscaleSsh) {
-    const QString cleanUrl = url.trimmed();
-    if (cleanUrl.isEmpty()) {
-        showToast(QStringLiteral("Host URL is required"), true);
+void OmamoxController::addHost(const QString& sshHost, const QString& name) {
+    const QString cleanHost = sshHost.trimmed();
+    if (!isValidSshHost(cleanHost)) {
+        showToast(QStringLiteral("Enter a valid SSH host (e.g. mbu-fd or user@host)"), true);
         return;
     }
-    const HostConfig added = m_hostStore.addRemoteHost(name, cleanUrl, token, useTailscaleSsh);
+    const HostConfig added = m_hostStore.addRemoteHost(cleanHost, name);
     emit hostsChanged();
     if (!m_hostStore.lastError().isEmpty()) {
         showToast(m_hostStore.lastError(), true);
@@ -185,20 +527,38 @@ void OmamoxController::addHost(const QString& name, const QString& url, const QS
     selectHost(added.id);
 }
 
-void OmamoxController::updateHost(const QString& id, const QString& name, const QString& url, const QString& token, bool useTailscaleSsh) {
-    if (!m_hostStore.updateHost(id, name, url, token, useTailscaleSsh)) {
+void OmamoxController::updateHost(const QString& id, const QString& sshHost, const QString& name) {
+    const QString cleanHost = sshHost.trimmed();
+    if (!cleanHost.isEmpty() && !isValidSshHost(cleanHost)) {
+        showToast(QStringLiteral("Enter a valid SSH host (e.g. mbu-fd or user@host)"), true);
+        return;
+    }
+    if (!m_hostStore.updateHost(id, cleanHost, name)) {
         showToast(QStringLiteral("Host not found"), true);
         return;
     }
     emit hostsChanged();
+    QString savedName = name.trimmed();
+    for (const HostConfig& h : m_hostStore.hosts()) {
+        if (h.id == id) {
+            savedName = h.name;
+            break;
+        }
+    }
     if (id == m_hostStore.activeHostId()) {
+        ++m_generation;
+        stopSshTunnel(false);
+        m_hostPollInFlight = false;
+        m_connected = false;
+        m_connectionError.clear();
+        emit connectionChanged();
         applyTargetHost();
         refreshAll();
     }
     if (!m_hostStore.lastError().isEmpty()) {
         showToast(m_hostStore.lastError(), true);
     } else {
-        showToast(QStringLiteral("Saved host %1").arg(name.trimmed()));
+        showToast(QStringLiteral("Saved host %1").arg(savedName));
     }
 }
 
@@ -215,21 +575,44 @@ void OmamoxController::removeHost(const QString& id) {
         showToast(QStringLiteral("Removed host"));
     }
     if (wasActive) {
-        applyTargetHost();
         ++m_generation;
+        stopSshTunnel(false);
+        applyTargetHost();
         m_hostPollInFlight = false;
         clearBusy();
+        m_connected = false;
+        m_connectionError.clear();
         m_selectedVmName.clear();
+        emit connectionChanged();
         emit selectedVmChanged();
         refreshAll();
     }
 }
 
 void OmamoxController::refreshAll() {
-    if (!m_connected) {
+    const HostConfig host = m_hostStore.activeHost();
+    const quint64 gen = m_generation;
+    if (host.isRemoteSsh()) {
+        if ((m_tunnelState == TunnelState::Probing || m_tunnelState == TunnelState::Connecting) &&
+            m_tunnelSshHost == host.sshHost) {
+            return;
+        }
+        const bool tunnelHealthy = m_tunnelState == TunnelState::Ready
+            && m_connected
+            && m_tunnelSshHost == host.sshHost
+            && m_sshProc != nullptr
+            && m_sshProc->state() == QProcess::Running;
+        if (!tunnelHealthy) {
+            startSshTunnel(host, gen);
+            return;
+        }
+    } else if (!m_connected) {
         applyTargetHost();
     }
-    const quint64 gen = m_generation;
+    fetchAllForTarget(gen);
+}
+
+void OmamoxController::fetchAllForTarget(quint64 gen) {
     setLoading(true);
 
     fetchHostInfo(gen);
@@ -253,6 +636,9 @@ void OmamoxController::refreshImages() {
 
 void OmamoxController::pollTick() {
     if (m_hostPollInFlight) {
+        return;
+    }
+    if (m_hostStore.activeHost().isRemoteSsh() && m_tunnelState != TunnelState::Ready) {
         return;
     }
     const quint64 gen = m_generation;
@@ -932,7 +1318,9 @@ void OmamoxController::launchControl(const QString& name, bool headless) {
     if (!host.isLocal) {
         const VmSshTarget target = vmSshTarget(vm);
         if (target.tailscaleHost.isEmpty()) {
-            showToast(QStringLiteral("Remote VM %1 has no Tailscale address yet").arg(name), true);
+            showToast(host.isRemoteSsh()
+                ? QStringLiteral("Use the Screen tab or run: ssh -t %1 omamox control %2").arg(host.sshHost, name)
+                : QStringLiteral("Remote VM %1 has no Tailscale address yet").arg(name), true);
             return;
         }
         QStringList args;
@@ -1312,37 +1700,69 @@ OmamoxController::VmSshTarget OmamoxController::vmSshTarget(const QVariantMap& v
     const QString tsIp = vm.value(QStringLiteral("tailscale_ip")).toString().trimmed();
     t.tailscaleHost = !tsDns.isEmpty() ? tsDns : tsIp;
     const bool pureTs = vm.value(QStringLiteral("pure_tailscale_ssh")).toBool();
-    t.useTailscale = !host.isLocal || pureTs;
+    t.useTailscale = (!host.isLocal && !host.isRemoteSsh()) || pureTs;
     t.useTailscaleSsh = host.useTailscaleSsh || pureTs;
     return t;
 }
 
 QString OmamoxController::sshCommandForVm(const QVariantMap& vm) const {
+    const HostConfig host = m_hostStore.activeHost();
     const VmSshTarget t = vmSshTarget(vm);
+    const QString name = vm.value(QStringLiteral("name")).toString();
+    if (host.isRemoteSsh()) {
+        if (vm.value(QStringLiteral("pure_tailscale_ssh")).toBool() && !t.tailscaleHost.isEmpty()) {
+            return QStringLiteral("tailscale ssh %1@%2").arg(t.user, t.tailscaleHost);
+        }
+        return QStringLiteral("ssh -t %1 omamox ssh %2").arg(host.sshHost, name);
+    }
     if (t.useTailscale && !t.tailscaleHost.isEmpty()) {
         return t.useTailscaleSsh
             ? QStringLiteral("tailscale ssh %1@%2").arg(t.user, t.tailscaleHost)
             : QStringLiteral("ssh %1@%2").arg(t.user, t.tailscaleHost);
     }
-    const QString name = vm.value(QStringLiteral("name")).toString();
     return QStringLiteral("omamox ssh %1").arg(name);
 }
 
 QString OmamoxController::gliffCommandForVm(const QVariantMap& vm) const {
+    const HostConfig host = m_hostStore.activeHost();
+    const QString name = vm.value(QStringLiteral("name")).toString();
+    if (host.isRemoteSsh()) {
+        return QStringLiteral("ssh -t %1 omamox control %2").arg(host.sshHost, name);
+    }
+    if (host.isLocal) {
+        return QStringLiteral("omamox control %1").arg(name);
+    }
     const VmSshTarget t = vmSshTarget(vm);
-    if (t.useTailscale && !t.tailscaleHost.isEmpty()) {
+    if (!t.tailscaleHost.isEmpty()) {
         return QStringLiteral("gliff %1@%2").arg(t.user, t.tailscaleHost);
     }
-    const QString name = vm.value(QStringLiteral("name")).toString();
     return QStringLiteral("omamox control %1").arg(name);
 }
 
 QVariantMap OmamoxController::terminalCommand(const QString& vmName, const QString& mode) const {
     QVariantMap out;
+    const HostConfig host = m_hostStore.activeHost();
+    if (host.isRemoteSsh()) {
+        QStringList args{
+            QStringLiteral("-tt"),
+            QStringLiteral("-o"), QStringLiteral("ConnectTimeout=8"),
+            QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=15"),
+            host.sshHost,
+            QStringLiteral("omamox"),
+            QStringLiteral("ssh"),
+        };
+        if (mode == QLatin1String("serial")) {
+            args << QStringLiteral("--serial");
+        }
+        args << shellArg(vmName);
+        out.insert(QStringLiteral("program"), QStringLiteral("ssh"));
+        out.insert(QStringLiteral("args"), args);
+        return out;
+    }
+
     const QString siblingOmamox = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("omamox"));
     const QString omamoxExe = QFileInfo(siblingOmamox).isExecutable() ? siblingOmamox : QStringLiteral("omamox");
     if (mode == QLatin1String("serial")) {
-        const HostConfig host = m_hostStore.activeHost();
         QStringList args;
         if (!host.isLocal && !host.url.trimmed().isEmpty()) {
             args << QStringLiteral("--addr") << host.url.trimmed();
@@ -1404,7 +1824,23 @@ QVariantMap OmamoxController::desktopSpec(const QString& vmName) const {
 
     // 1. Gliff over SSH (ssh -T ... gliff-server --stdio --headless) when guest can run Hyprland
     if (!isWindows) {
-        if (t.useTailscale) {
+        if (host.isRemoteSsh()) {
+            const QString remoteCmd = QStringLiteral(
+                "ssh -T -o BatchMode=yes -o ConnectTimeout=4 "
+                "-F \"${HOME}/.local/share/omamox/ssh_config\" "
+                "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
+                "%1 'gliff-server --stdio --headless'")
+                .arg(shellArg(QStringLiteral("omamox-%1").arg(vmName)));
+            out.insert(QStringLiteral("gliffProgram"), QStringLiteral("ssh"));
+            out.insert(QStringLiteral("gliffArgs"), QStringList{
+                QStringLiteral("-T"),
+                QStringLiteral("-o"), QStringLiteral("BatchMode=yes"),
+                QStringLiteral("-o"), QStringLiteral("ConnectTimeout=6"),
+                QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=15"),
+                host.sshHost,
+                remoteCmd,
+            });
+        } else if (t.useTailscale) {
             if (!t.tailscaleHost.isEmpty()) {
                 if (t.useTailscaleSsh) {
                     out.insert(QStringLiteral("gliffProgram"), QStringLiteral("tailscale"));
@@ -1464,6 +1900,14 @@ QVariantMap OmamoxController::desktopSpec(const QString& vmName) const {
         }
         out.insert(QStringLiteral("vncLocalSocket"),
                    QDir(runRoot).filePath(QStringLiteral("vms/%1/vnc.sock").arg(runtimeName)));
+    } else if (host.isRemoteSsh()) {
+        if (m_tunnelState == TunnelState::Ready && m_tunnelTcpPort != 0) {
+            out.insert(QStringLiteral("vncWsUrl"),
+                       QStringLiteral("ws://127.0.0.1:%1/api/v1/vms/%2/ws/vnc")
+                           .arg(m_tunnelTcpPort)
+                           .arg(urlEncodeSegment(vmName)));
+            out.insert(QStringLiteral("vncToken"), m_tunnelTcpToken);
+        }
     } else if (!host.url.isEmpty()) {
         QString base = host.url.trimmed();
         while (base.endsWith(QLatin1Char('/'))) base.chop(1);

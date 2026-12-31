@@ -125,9 +125,29 @@ QString resolveOmamoxExecutable() {
     return QStringLiteral("omamox");
 }
 
-QStringList omamoxMcpArgs(const QString& vmName, const QVariantMap& hostMap) {
+struct McpServerCommand {
+    QString program;
     QStringList args;
+};
+
+McpServerCommand omamoxMcpCommand(const QString& vmName, const QVariantMap& hostMap) {
     const bool isLocal = hostMap.value(QStringLiteral("isLocal"), true).toBool();
+    const QString sshHost = hostMap.value(QStringLiteral("sshHost")).toString().trimmed();
+    if (!isLocal && !sshHost.isEmpty()) {
+        QStringList args{
+            QStringLiteral("-T"),
+            QStringLiteral("-o"), QStringLiteral("BatchMode=yes"),
+            sshHost,
+            QStringLiteral("omamox"),
+            QStringLiteral("mcp"),
+        };
+        if (!vmName.trimmed().isEmpty()) {
+            args << QStringLiteral("--vm") << vmName.trimmed();
+        }
+        return {QStringLiteral("ssh"), args};
+    }
+
+    QStringList args;
     const QString url = hostMap.value(QStringLiteral("url")).toString().trimmed();
     const QString token = hostMap.value(QStringLiteral("token")).toString().trimmed();
     if (!isLocal && !url.isEmpty()) {
@@ -140,7 +160,7 @@ QStringList omamoxMcpArgs(const QString& vmName, const QVariantMap& hostMap) {
     if (!vmName.trimmed().isEmpty()) {
         args << QStringLiteral("--vm") << vmName.trimmed();
     }
-    return args;
+    return {resolveOmamoxExecutable(), args};
 }
 
 QString buildVmContextPrompt(const QVariantMap& vmMap, const QVariantMap& hostMap, bool hasMcp) {
@@ -153,6 +173,7 @@ QString buildVmContextPrompt(const QVariantMap& vmMap, const QVariantMap& hostMa
     const QString tsIp = vmMap.value(QStringLiteral("tailscale_ip")).toString().trimmed();
     const bool isLocal = hostMap.value(QStringLiteral("isLocal"), true).toBool();
     const QString hostName = hostMap.value(QStringLiteral("name"), QStringLiteral("Local")).toString().trimmed();
+    const QString sshHost = hostMap.value(QStringLiteral("sshHost")).toString().trimmed();
     const QString hostUrl = hostMap.value(QStringLiteral("url")).toString().trimmed();
 
     QStringList facts;
@@ -162,7 +183,8 @@ QString buildVmContextPrompt(const QVariantMap& vmMap, const QVariantMap& hostMa
     if (memMb > 0) facts << QStringLiteral("%1 MB RAM").arg(memMb);
     if (!tsDns.isEmpty()) facts << QStringLiteral("tailscale=%1").arg(tsDns);
     else if (!tsIp.isEmpty()) facts << QStringLiteral("tailscale=%1").arg(tsIp);
-    if (!isLocal && !hostUrl.isEmpty()) facts << QStringLiteral("host=%1 (%2)").arg(hostName, hostUrl);
+    if (!isLocal && !sshHost.isEmpty()) facts << QStringLiteral("host=%1 (%2)").arg(hostName, sshHost);
+    else if (!isLocal && !hostUrl.isEmpty()) facts << QStringLiteral("host=%1 (%2)").arg(hostName, hostUrl);
 
     QString ctx = QStringLiteral("You are assisting the user inside Virtual Omarchy (Omamox) with VM \"%1\"").arg(vmName);
     if (!facts.isEmpty()) {
@@ -178,7 +200,9 @@ QString buildVmContextPrompt(const QVariantMap& vmMap, const QVariantMap& hostMa
             "vm_record_start, vm_record_stop). Be concise and confirm actions clearly.").arg(vmName);
     } else {
         QString prefix = QStringLiteral("omamox");
-        if (!isLocal && !hostUrl.isEmpty()) {
+        if (!isLocal && !sshHost.isEmpty()) {
+            prefix = QStringLiteral("ssh %1 omamox").arg(sshHost);
+        } else if (!isLocal && !hostUrl.isEmpty()) {
             prefix = QStringLiteral("omamox --addr %1").arg(hostUrl);
         }
         ctx += QStringLiteral(
@@ -1011,12 +1035,11 @@ AgentCommandSpec AgentChatController::buildCommand(const QString& agentId,
             spec.extraEnv.insert(QStringLiteral("CLAUDE_CONFIG_DIR"), accountHome);
         }
 
-        const QString omamoxBin = resolveOmamoxExecutable();
-        const QStringList mcpArgs = omamoxMcpArgs(vmName, hostMap);
+        const McpServerCommand mcp = omamoxMcpCommand(vmName, hostMap);
         QJsonArray argsArr;
-        for (const QString& a : mcpArgs) argsArr.append(a);
+        for (const QString& a : mcp.args) argsArr.append(a);
         QJsonObject omamoxServer;
-        omamoxServer.insert(QStringLiteral("command"), omamoxBin);
+        omamoxServer.insert(QStringLiteral("command"), mcp.program);
         omamoxServer.insert(QStringLiteral("args"), argsArr);
         QJsonObject servers;
         servers.insert(QStringLiteral("omamox"), omamoxServer);
@@ -1051,14 +1074,13 @@ AgentCommandSpec AgentChatController::buildCommand(const QString& agentId,
             spec.extraEnv.insert(QStringLiteral("CODEX_HOME"), accountHome);
         }
 
-        const QString omamoxBin = resolveOmamoxExecutable();
-        const QStringList mcpArgs = omamoxMcpArgs(vmName, hostMap);
+        const McpServerCommand mcp = omamoxMcpCommand(vmName, hostMap);
         spec.args << QStringLiteral("exec")
                   << QStringLiteral("--dangerously-bypass-approvals-and-sandbox")
                   << QStringLiteral("--skip-git-repo-check")
                   << QStringLiteral("--json")
-                  << QStringLiteral("-c") << QStringLiteral("mcp_servers.omamox.command=%1").arg(tomlEscapeString(omamoxBin))
-                  << QStringLiteral("-c") << QStringLiteral("mcp_servers.omamox.args=%1").arg(tomlStringArray(mcpArgs));
+                  << QStringLiteral("-c") << QStringLiteral("mcp_servers.omamox.command=%1").arg(tomlEscapeString(mcp.program))
+                  << QStringLiteral("-c") << QStringLiteral("mcp_servers.omamox.args=%1").arg(tomlStringArray(mcp.args));
         if (!safeModel.isEmpty()) {
             spec.args << QStringLiteral("--model") << safeModel;
         }
