@@ -97,6 +97,32 @@ private slots:
                  qPrintable(QStringLiteral("Expected rendered Markdown body height > 80, got %1").arg(bodyEdit->implicitHeight())));
         QVERIFY(detailView->setProperty("activeTab", 1));
         QCoreApplication::processEvents();
+
+        // Opening a modal dialog over Screen must transfer focus to the dialog input
+        // and keep it even when background VM telemetry refreshes.
+        QObject* newVmDialog = nullptr;
+        for (QObject* obj : win->findChildren<QObject*>()) {
+            if (obj->property("sourceKind").isValid() && obj->property("initialFocusItem").isValid()) {
+                newVmDialog = obj;
+                break;
+            }
+        }
+        QVERIFY(newVmDialog != nullptr);
+        QVERIFY(QMetaObject::invokeMethod(newVmDialog, "openWithDefaults",
+                                          Q_ARG(QVariant, QString()), Q_ARG(QVariant, QStringLiteral("base"))));
+        QTest::qWait(160);
+        auto* nameField = newVmDialog->property("initialFocusItem").value<QQuickItem*>();
+        QVERIFY(nameField != nullptr);
+        QVERIFY2(nameField->hasActiveFocus(), "Expected NewVmDialog Name field to have active focus over Screen");
+
+        // Simulate a background VM state poll while the modal dialog is open
+        vm.insert(QStringLiteral("state"), QStringLiteral("running"));
+        controller.seedPreviewState({{QStringLiteral("cpu_cores"), 16}}, {vm}, QStringLiteral("dev-box"));
+        QTest::qWait(30);
+        QVERIFY2(nameField->hasActiveFocus(), "Expected NewVmDialog Name field to retain focus across VM poll updates");
+        QVERIFY(QMetaObject::invokeMethod(newVmDialog, "close"));
+        QTest::qWait(100);
+
         QVERIFY(detailView->setProperty("activeTab", 0));
         QCoreApplication::processEvents();
         QVERIFY2(warnings.isEmpty(), "Expected zero QML warnings after opening AgentChatDrawer and switching tabs");

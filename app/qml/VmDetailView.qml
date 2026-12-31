@@ -62,7 +62,6 @@ Item {
                 connectedDesktopVm = vm.name
                 desktopView.start(App.desktopSpec(vm.name))
             }
-            desktopView.forceActiveFocus()
         } else if (connectedDesktopVm.length > 0 && (activeTab !== 1 || !isRunning || !vm || vm.name !== connectedDesktopVm)) {
             connectedDesktopVm = ""
             desktopView.stop()
@@ -74,6 +73,8 @@ Item {
         if (activeTab === 0) {
             var t = currentTerm()
             if (t) t.forceActiveFocus()
+        } else if (activeTab === 1 && isRunning) {
+            desktopView.forceActiveFocus()
         }
     }
 

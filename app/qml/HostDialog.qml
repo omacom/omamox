@@ -12,7 +12,6 @@ OmDialog {
         sshHostField.text = ""
         hostNameField.text = ""
         open()
-        sshHostField.forceActiveFocus()
     }
 
     function openEdit(hostData) {
@@ -20,12 +19,12 @@ OmDialog {
         sshHostField.text = hostData.sshHost || ""
         hostNameField.text = hostData.name || ""
         open()
-        sshHostField.forceActiveFocus()
     }
 
     width: Math.min(420, parent ? parent.width - 48 : 420)
     title: editHostId.length > 0 ? "Edit Remote Host" : "Add Remote Host"
     description: "Connect over SSH to another machine running Omamox."
+    initialFocusItem: sshHostField
 
     onAccepted: {
         if (editHostId.length > 0) {

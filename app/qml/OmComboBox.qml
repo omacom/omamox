@@ -49,6 +49,7 @@ ComboBox {
     popup: Popup {
         y: control.height + 4
         width: Math.max(control.width, 200)
+        focus: true
         padding: 5
         topInset: 0
         bottomInset: 0

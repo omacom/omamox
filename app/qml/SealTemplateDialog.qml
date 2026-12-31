@@ -12,13 +12,16 @@ OmDialog {
         tplNameField.text = vmName + "-template"
         tplDescField.text = ""
         open()
-        tplNameField.forceActiveFocus()
-        tplNameField.selectAll()
     }
 
     width: Math.min(440, parent ? parent.width - 48 : 440)
     title: "Save " + sourceVmName + " as Template"
     description: "Seals the VM disk into a reusable copy-on-write base template. A running VM is prepped and shut down cleanly first."
+    initialFocusItem: tplNameField
+    onOpened: {
+        tplNameField.forceActiveFocus()
+        tplNameField.selectAll()
+    }
 
     onAccepted: App.sealVm(sourceVmName, tplNameField.text, tplDescField.text)
 

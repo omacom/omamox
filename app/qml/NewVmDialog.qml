@@ -58,7 +58,6 @@ OmDialog {
         }
         App.refreshImages()
         open()
-        nameField.forceActiveFocus()
     }
 
     width: Math.min(520, parent ? parent.width - 48 : 520)
@@ -68,6 +67,7 @@ OmDialog {
     headerDivider: scroll.contentItem.contentY > 0
     footerDivider: true
     title: "New Virtual Machine"
+    initialFocusItem: nameField
 
     Connections {
         target: App

@@ -10,13 +10,21 @@ Dialog {
     property string description: ""
     property bool headerDivider: false
     property bool footerDivider: false
+    property Item initialFocusItem: null
     property alias actions: actionRow.data
 
     modal: true
+    focus: true
     anchors.centerIn: parent
     horizontalPadding: 20
     verticalPadding: 4
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+    onOpened: {
+        if (initialFocusItem) {
+            initialFocusItem.forceActiveFocus()
+        }
+    }
 
     Overlay.modal: Rectangle {
         color: Qt.rgba(0, 0, 0, Theme.isLight ? 0.25 : 0.5)
