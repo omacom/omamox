@@ -3832,7 +3832,7 @@
 
         ${recipes.length > 0 ? `
           <div class="field" id="nv-recipes-wrap">
-            <label>Prebuilt Recipes</label>
+            <label>Recipes</label>
             <div class="recipe-pills" id="nv-recipe-pills">
               ${recipes.map((r) => `
                 <button type="button" class="recipe-pill" data-recipe-name="${esc(r.name)}" title="${esc(r.description || r.title || r.name)}">${esc(r.title || r.name)}</button>

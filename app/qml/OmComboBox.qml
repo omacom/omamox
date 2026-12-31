@@ -29,15 +29,16 @@ ComboBox {
     indicator: OmIcon {
         x: control.width - width - (control.flat ? 4 : 8)
         y: (control.height - height) / 2
+        visible: control.count > 0
         name: "chevron-down"
     }
 
     background: Rectangle {
         radius: 6
-        color: Qt.alpha(Theme.foreground, control.flat ? (control.hovered || control.popup.visible ? 0.07 : 0) : 0.04)
+        color: Qt.alpha(Theme.foreground, control.flat ? ((control.count > 0 && (control.hovered || control.popup.visible)) ? 0.07 : 0) : 0.04)
         border.width: control.flat ? 0 : 1
-        border.color: control.visualFocus || control.popup.visible ? Theme.accent
-                    : (control.hovered ? Theme.borderStrong : Theme.border)
+        border.color: control.count > 0 && (control.visualFocus || control.popup.visible) ? Theme.accent
+                    : (control.count > 0 && control.hovered ? Theme.borderStrong : Theme.border)
 
         Behavior on color { ColorAnimation { duration: 100 } }
         Behavior on border.color { ColorAnimation { duration: 100 } }
@@ -48,6 +49,7 @@ ComboBox {
         width: Math.max(control.width, 200)
         padding: 5
         margins: 8
+        onAboutToShow: if (control.count === 0) close()
 
         background: OmSurface {}
 

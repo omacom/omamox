@@ -193,48 +193,37 @@ func TestHostDefaultsPersistenceAndCreateVMWiring(t *testing.T) {
 func TestRecipesManagerCRUDPullAndCreateVM(t *testing.T) {
 	m, _ := newTestManager(t)
 
-	// 1. Built-in recipes present
+	// 1. No built-in recipes by default
 	list, err := m.ListRecipes()
 	if err != nil {
 		t.Fatalf("ListRecipes: %v", err)
 	}
-	if len(list) != 5 {
-		t.Fatalf("expected 5 built-in recipes, got %d", len(list))
-	}
-	pihole, err := m.GetRecipe("pihole")
-	if err != nil || !pihole.BuiltIn {
-		t.Fatalf("GetRecipe(pihole): got %+v err=%v", pihole, err)
-	}
-
-	// Cannot delete a pure built-in recipe
-	if err := m.DeleteRecipe("pihole"); !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected ErrConflict deleting built-in recipe, got %v", err)
+	if len(list) != 0 {
+		t.Fatalf("expected 0 recipes by default, got %d", len(list))
 	}
 	if err := m.DeleteRecipe("no-such-recipe"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected ErrNotFound deleting missing recipe, got %v", err)
 	}
 
-	// 2. Save user override + custom recipe
-	overrideRaw := "---\nname: pihole\ntitle: My Pi-hole\npreset: medium\nports: 8081:80\n---\n```bash\n#!/bin/bash\necho my-pihole\n```\n"
-	saved, err := m.SaveRecipe(overrideRaw)
+	// 2. Save and delete custom recipe
+	customRaw := "---\nname: my-box\ntitle: My Box\npreset: medium\nports: 8081:80\n---\n```bash\n#!/bin/bash\necho my-box\n```\n"
+	saved, err := m.SaveRecipe(customRaw)
 	if err != nil {
 		t.Fatalf("SaveRecipe: %v", err)
 	}
-	if saved.BuiltIn || saved.Title != "My Pi-hole" || saved.Preset != "medium" {
+	if saved.BuiltIn || saved.Title != "My Box" || saved.Preset != "medium" {
 		t.Fatalf("unexpected saved recipe: %+v", saved)
 	}
-	got, err := m.GetRecipe("pihole")
-	if err != nil || got.BuiltIn || got.Title != "My Pi-hole" {
-		t.Fatalf("GetRecipe after override: got %+v err=%v", got, err)
+	got, err := m.GetRecipe("my-box")
+	if err != nil || got.BuiltIn || got.Title != "My Box" {
+		t.Fatalf("GetRecipe after save: got %+v err=%v", got, err)
 	}
 
-	// Delete user override restores built-in
-	if err := m.DeleteRecipe("pihole"); err != nil {
-		t.Fatalf("DeleteRecipe user override: %v", err)
+	if err := m.DeleteRecipe("my-box"); err != nil {
+		t.Fatalf("DeleteRecipe: %v", err)
 	}
-	restored, err := m.GetRecipe("pihole")
-	if err != nil || !restored.BuiltIn {
-		t.Fatalf("expected built-in pihole restored after deleting override, got %+v err=%v", restored, err)
+	if _, err := m.GetRecipe("my-box"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound after delete, got %v", err)
 	}
 
 	// 3. PullRecipe: rejects insecure http://, oversized body, invalid markdown; forces 127.0.0.1 host IP; refuses silent overwrite without force

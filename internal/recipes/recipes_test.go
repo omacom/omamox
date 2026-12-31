@@ -9,48 +9,6 @@ import (
 	"omamox/internal/model"
 )
 
-func TestBuiltInsLoadCleanly(t *testing.T) {
-	list, err := BuiltIns()
-	if err != nil {
-		t.Fatalf("BuiltIns(): %v", err)
-	}
-	wantNames := []string{
-		"agent-sandbox",
-		"docker-host",
-		"omarchy-devbox",
-		"pihole",
-		"tailscale-exit",
-	}
-	if len(list) != len(wantNames) {
-		t.Fatalf("expected %d built-in recipes, got %d", len(wantNames), len(list))
-	}
-	byName := make(map[string]*model.Recipe, len(list))
-	for i, r := range list {
-		if r.Name != wantNames[i] {
-			t.Fatalf("built-in[%d] = %q, want %q", i, r.Name, wantNames[i])
-		}
-		if !r.BuiltIn {
-			t.Fatalf("built-in recipe %q must have BuiltIn=true", r.Name)
-		}
-		if r.Title == "" || r.Description == "" || r.CloudInit == "" || r.Raw == "" {
-			t.Fatalf("built-in recipe %q missing required fields: %+v", r.Name, r)
-		}
-		byName[r.Name] = r
-	}
-
-	if got := byName["tailscale-exit"].Preset; got != "nano" {
-		t.Fatalf("tailscale-exit preset = %q, want nano", got)
-	}
-	if pihole := byName["pihole"]; len(pihole.Ports) != 3 {
-		t.Fatalf("pihole expected 3 port forwards, got %+v", pihole.Ports)
-	} else if strings.Contains(pihole.CloudInit, "pacman -Sy") || !strings.Contains(pihole.Raw, "127.0.0.1:5353") {
-		t.Fatalf("pihole should avoid pacman -Sy and note 127.0.0.1:5353 loopback binding")
-	}
-	if dh := byName["docker-host"]; strings.Contains(dh.CloudInit, "pacman -Sy") {
-		t.Fatalf("docker-host should avoid pacman -Sy")
-	}
-}
-
 func TestParseAndForceLoopbackPorts(t *testing.T) {
 	raw := "\xef\xbb\xbf---\r\n" +
 		"name: web-stack\r\n" +
@@ -206,25 +164,25 @@ func TestParseValidationErrors(t *testing.T) {
 	}
 }
 
-func TestLoadAllUserOverridesAndMissingDir(t *testing.T) {
-	// Non-existent user dir returns built-ins without error.
+func TestLoadAllUserRecipesAndMissingDir(t *testing.T) {
+	// Non-existent user dir returns an empty list without error.
 	missing := filepath.Join(t.TempDir(), "does-not-exist")
 	baseList, err := LoadAll(missing)
 	if err != nil {
 		t.Fatalf("LoadAll missing dir: %v", err)
 	}
-	if len(baseList) != 5 {
-		t.Fatalf("expected 5 built-ins, got %d", len(baseList))
+	if len(baseList) != 0 {
+		t.Fatalf("expected 0 recipes by default, got %d", len(baseList))
 	}
 
 	userDir := t.TempDir()
-	// Override built-in pihole + add custom recipe + hidden/non-md files ignored.
-	customOverride := "---\nname: pihole\ntitle: Custom Pi-hole\npreset: medium\n---\n```bash\n#!/bin/bash\necho custom-pihole\n```\n"
-	customNew := "---\nname: my-app\ntitle: My App\npreset: small\n---\n```bash\n#!/bin/bash\necho my-app\n```\n"
-	if err := os.WriteFile(filepath.Join(userDir, "pihole.md"), []byte(customOverride), 0o600); err != nil {
+	// Add two custom recipes + hidden/non-md/corrupt files that should be ignored.
+	customOne := "---\nname: dev-box\ntitle: Dev Box\npreset: medium\n---\n```bash\n#!/bin/bash\necho dev-box\n```\n"
+	customTwo := "---\nname: my-app\ntitle: My App\npreset: small\n---\n```bash\n#!/bin/bash\necho my-app\n```\n"
+	if err := os.WriteFile(filepath.Join(userDir, "dev-box.md"), []byte(customOne), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(userDir, "my-app.md"), []byte(customNew), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(userDir, "my-app.md"), []byte(customTwo), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(userDir, ".ignored.md"), []byte("broken"), 0o600); err != nil {
@@ -238,31 +196,17 @@ func TestLoadAllUserOverridesAndMissingDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	merged, err := LoadAll(userDir)
+	loaded, err := LoadAll(userDir)
 	if err != nil {
 		t.Fatalf("LoadAll user dir: %v", err)
 	}
-	if len(merged) != 6 {
-		t.Fatalf("expected 6 merged recipes, got %d", len(merged))
+	if len(loaded) != 2 {
+		t.Fatalf("expected 2 user recipes, got %d", len(loaded))
 	}
-	var gotPihole, gotMyApp, gotDevbox *model.Recipe
-	for _, r := range merged {
-		switch r.Name {
-		case "pihole":
-			gotPihole = r
-		case "my-app":
-			gotMyApp = r
-		case "omarchy-devbox":
-			gotDevbox = r
-		}
+	if loaded[0].Name != "dev-box" || loaded[0].BuiltIn || loaded[0].Title != "Dev Box" || loaded[0].Preset != "medium" {
+		t.Fatalf("unexpected recipe[0]: %+v", loaded[0])
 	}
-	if gotPihole == nil || gotPihole.BuiltIn || gotPihole.Title != "Custom Pi-hole" || gotPihole.Preset != "medium" {
-		t.Fatalf("expected user override for pihole, got %+v", gotPihole)
-	}
-	if gotMyApp == nil || gotMyApp.BuiltIn || gotMyApp.Title != "My App" {
-		t.Fatalf("expected custom my-app recipe, got %+v", gotMyApp)
-	}
-	if gotDevbox == nil || !gotDevbox.BuiltIn {
-		t.Fatalf("expected built-in omarchy-devbox preserved, got %+v", gotDevbox)
+	if loaded[1].Name != "my-app" || loaded[1].BuiltIn || loaded[1].Title != "My App" {
+		t.Fatalf("unexpected recipe[1]: %+v", loaded[1])
 	}
 }

@@ -38,7 +38,7 @@ OmDialog {
         }
 
         OmField {
-            label: "Description (optional)"
+            label: "Description"
 
             OmTextField {
                 id: tplDescField

@@ -612,15 +612,6 @@ func (m *Manager) GetRecipe(name string) (*model.Recipe, error) {
 		return nil, fmt.Errorf("read recipe %q: %w", name, err)
 	}
 
-	builtins, err := recipes.BuiltIns()
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range builtins {
-		if r.Name == name {
-			return r, nil
-		}
-	}
 	return nil, fmt.Errorf("%w: recipe %q not found", ErrNotFound, name)
 }
 
@@ -648,14 +639,6 @@ func (m *Manager) saveRecipe(raw string, allowOverwrite bool) (*model.Recipe, er
 			m.recipesMu.Unlock()
 			return nil, fmt.Errorf("%w: recipe %q already exists (pass --force to overwrite)", ErrConflict, r.Name)
 		}
-		if builtins, berr := recipes.BuiltIns(); berr == nil {
-			for _, b := range builtins {
-				if b.Name == r.Name {
-					m.recipesMu.Unlock()
-					return nil, fmt.Errorf("%w: recipe %q shadows a built-in recipe (pass --force to overwrite)", ErrConflict, r.Name)
-				}
-			}
-		}
 	}
 	if err := config.WriteFileAtomic(dest, []byte(r.Raw), 0o600); err != nil {
 		m.recipesMu.Unlock()
@@ -667,7 +650,7 @@ func (m *Manager) saveRecipe(raw string, allowOverwrite bool) (*model.Recipe, er
 	return r, nil
 }
 
-// DeleteRecipe deletes a user-saved recipe by name. Built-in recipes without a user override cannot be deleted.
+// DeleteRecipe deletes a user-saved recipe by name.
 func (m *Manager) DeleteRecipe(name string) error {
 	name = strings.TrimSpace(name)
 	if err := recipes.ValidateName(name); err != nil {
@@ -681,13 +664,6 @@ func (m *Manager) DeleteRecipe(name string) error {
 
 	if err != nil {
 		if os.IsNotExist(err) {
-			if builtins, berr := recipes.BuiltIns(); berr == nil {
-				for _, r := range builtins {
-					if r.Name == name {
-						return fmt.Errorf("%w: cannot delete built-in recipe %q", ErrConflict, name)
-					}
-				}
-			}
 			return fmt.Errorf("%w: recipe %q not found", ErrNotFound, name)
 		}
 		return fmt.Errorf("delete recipe %q: %w", name, err)

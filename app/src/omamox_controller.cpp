@@ -247,6 +247,10 @@ void OmamoxController::refreshAll() {
     }
 }
 
+void OmamoxController::refreshImages() {
+    fetchImages(m_generation);
+}
+
 void OmamoxController::pollTick() {
     if (m_hostPollInFlight) {
         return;
@@ -254,6 +258,7 @@ void OmamoxController::pollTick() {
     const quint64 gen = m_generation;
     fetchHostInfo(gen);
     fetchVms(gen);
+    fetchImages(gen);
     fetchPool(gen);
     if (m_pullActive) {
         fetchPulls(gen);

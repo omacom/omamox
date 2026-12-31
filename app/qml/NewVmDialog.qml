@@ -98,6 +98,7 @@ OmDialog {
                 }
             }
         }
+        App.refreshImages()
         open()
         nameField.forceActiveFocus()
     }
@@ -218,10 +219,10 @@ OmDialog {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: dlg.sourceKind === "iso"
-                                    ? "No installer ISOs imported"
-                                    : (App.pullActive
-                                        ? ("Pulling " + (App.pullName || "Omarchy Cloud") + "… " + Math.round(App.pullPercent) + "%")
+                                text: App.pullActive
+                                    ? ("Pulling " + (App.pullName || (dlg.sourceKind === "iso" ? "Omarchy ISO" : "Omarchy Cloud")) + "… " + Math.round(App.pullPercent) + "%")
+                                    : (dlg.sourceKind === "iso"
+                                        ? "No installer ISOs imported"
                                         : "No base image installed yet")
                                 font.family: Theme.uiFont
                                 font.pixelSize: 13
@@ -232,12 +233,14 @@ OmDialog {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: dlg.sourceKind === "iso"
-                                    ? "Import an ISO with omamox image import or switch Source to Template."
-                                    : (App.pullActive
-                                        ? (App.pullBytesTotal > 0
-                                            ? (App.formatBytes(App.pullBytesDone) + " / " + App.formatBytes(App.pullBytesTotal))
-                                            : "Downloading Omarchy Cloud image…")
+                                text: App.pullActive
+                                    ? (App.pullBytesTotal > 0
+                                        ? (App.formatBytes(App.pullBytesDone) + " / " + App.formatBytes(App.pullBytesTotal))
+                                        : "Downloading image…")
+                                    : (dlg.sourceKind === "iso"
+                                        ? (App.baseTemplates.length > 0
+                                            ? "Pull the Omarchy installer ISO or switch Source to Template."
+                                            : "Pull the Omarchy installer ISO, or import one with omamox image import.")
                                         : "Pull the Omarchy Cloud base image (~2.4 GB) before launching a VM.")
                                 font.family: Theme.uiFont
                                 font.pixelSize: 12
@@ -247,17 +250,27 @@ OmDialog {
                         }
 
                         OmButton {
-                            visible: dlg.sourceKind === "base" && !App.pullActive
-                            text: "Pull Omarchy Cloud"
+                            visible: dlg.sourceKind === "iso" && !App.pullActive && App.baseTemplates.length > 0
+                            text: "Use Template"
+                            compact: true
+                            onClicked: {
+                                dlg.sourceKind = "base"
+                                sourceCombo.currentIndex = 0
+                            }
+                        }
+
+                        OmButton {
+                            visible: !App.pullActive
+                            text: dlg.sourceKind === "iso" ? "Pull Omarchy ISO" : "Pull Omarchy Cloud"
                             variant: "primary"
                             compact: true
-                            onClicked: App.pullImage("omarchy-cloud")
+                            onClicked: App.pullImage(dlg.sourceKind === "iso" ? "omarchy-iso" : "omarchy-cloud")
                         }
                     }
 
                     Rectangle {
                         Layout.fillWidth: true
-                        visible: dlg.sourceKind === "base" && App.pullActive
+                        visible: App.pullActive
                         implicitHeight: 5
                         radius: 2.5
                         color: Qt.alpha(Theme.foreground, 0.12)
@@ -355,7 +368,7 @@ OmDialog {
                     Text {
                         Layout.fillWidth: true
                         Layout.leftMargin: 4
-                        text: "Image · Recipes · Isolation · Cloud-init"
+                        text: "Image · Isolation · Cloud-init"
                         font.family: Theme.uiFont
                         font.pixelSize: 12
                         color: Theme.muted
@@ -453,7 +466,7 @@ OmDialog {
                     }
 
                     OmField {
-                        label: "Password (optional)"
+                        label: "Password"
 
                         OmTextField {
                             id: passField
@@ -485,6 +498,23 @@ OmDialog {
                         id: isolateCheck
                         text: "Isolate guest network from host LAN and loopback"
                     }
+                }
+
+                OmField {
+                    label: "Tailscale one-shot auth key"
+
+                    OmTextField {
+                        id: tsKeyField
+                        Layout.fillWidth: true
+                        echoMode: TextInput.Password
+                        monospace: true
+                        placeholderText: "tskey-auth-..."
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
 
                     OmCheckBox {
                         id: pureTsCheck
@@ -494,18 +524,6 @@ OmDialog {
                     OmCheckBox {
                         id: noAcceptRoutesCheck
                         text: "Do not accept Tailscale subnet routes"
-                    }
-                }
-
-                OmField {
-                    label: "Tailscale one-shot auth key (optional)"
-
-                    OmTextField {
-                        id: tsKeyField
-                        Layout.fillWidth: true
-                        echoMode: TextInput.Password
-                        monospace: true
-                        placeholderText: "tskey-auth-..."
                     }
                 }
 

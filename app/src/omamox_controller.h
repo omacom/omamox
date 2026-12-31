@@ -139,6 +139,7 @@ public:
     Q_INVOKABLE void deleteSnapshot(const QString& vmName, const QString& snapName);
 
     // Images / Templates
+    Q_INVOKABLE void refreshImages();
     Q_INVOKABLE void pullImage(const QString& url = QStringLiteral("omarchy-cloud"));
     Q_INVOKABLE void checkImageUpdate(bool refresh = false);
     Q_INVOKABLE void pullImageUpdate();

@@ -1,10 +1,8 @@
 package recipes
 
 import (
-	"embed"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log"
 	"net"
 	"os"
@@ -17,9 +15,6 @@ import (
 	"omamox/internal/model"
 	"omamox/internal/qemu"
 )
-
-//go:embed builtin/*.md
-var builtinFS embed.FS
 
 const maxRecipeBytes = 256 * 1024
 
@@ -244,43 +239,9 @@ func ForceLoopbackPorts(raw string) (string, error) {
 	return strings.Join(out, "\n"), nil
 }
 
-// BuiltIns returns all embedded built-in recipes sorted by name.
-func BuiltIns() ([]*model.Recipe, error) {
-	entries, err := fs.ReadDir(builtinFS, "builtin")
-	if err != nil {
-		return nil, fmt.Errorf("read embedded recipes: %w", err)
-	}
-	out := make([]*model.Recipe, 0, len(entries))
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".md") {
-			continue
-		}
-		data, err := builtinFS.ReadFile("builtin/" + e.Name())
-		if err != nil {
-			return nil, fmt.Errorf("read embedded recipe %s: %w", e.Name(), err)
-		}
-		r, err := Parse(string(data))
-		if err != nil {
-			return nil, fmt.Errorf("parse embedded recipe %s: %w", e.Name(), err)
-		}
-		r.BuiltIn = true
-		out = append(out, r)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, nil
-}
-
-// LoadAll returns embedded built-in recipes merged with user recipes from userDir.
-// User recipes with the same name override built-in recipes.
+// LoadAll returns user-saved recipes from userDir sorted by name.
 func LoadAll(userDir string) ([]*model.Recipe, error) {
-	builtins, err := BuiltIns()
-	if err != nil {
-		return nil, err
-	}
-	byName := make(map[string]*model.Recipe, len(builtins))
-	for _, r := range builtins {
-		byName[r.Name] = r
-	}
+	byName := make(map[string]*model.Recipe)
 
 	if strings.TrimSpace(userDir) != "" {
 		entries, err := os.ReadDir(userDir)
