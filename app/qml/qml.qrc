@@ -18,6 +18,7 @@
         <file>OmSectionHeader.qml</file>
         <file>OmSegmentedControl.qml</file>
         <file>OmSurface.qml</file>
+        <file>OmSwitch.qml</file>
         <file>OmTextArea.qml</file>
         <file>OmTextField.qml</file>
         <file>OmToolTip.qml</file>

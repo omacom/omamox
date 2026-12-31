@@ -15,8 +15,9 @@ Rectangle {
         if (vm.tailscale_dns && vm.tailscale_dns.length > 0) return vm.tailscale_dns
         if (vm.tailscale_ip && vm.tailscale_ip.length > 0) return vm.tailscale_ip
         if (vm.network_mode === "bridge" && vm.guest_ips && vm.guest_ips.length > 0) return vm.guest_ips[0]
-        if (vm.ssh_port && vm.ssh_port > 0) return "127.0.0.1:" + vm.ssh_port
-        return vm.state || ""
+        var state = vm.state || ""
+        if (state === "running" || state === "starting") return ""
+        return state
     }
 
     // "32C · 40/60 GB · 746 GB free"
@@ -102,8 +103,21 @@ Rectangle {
                 tone: App.connected ? Theme.green : Theme.red
             }
 
+            Text {
+                visible: App.hosts.length <= 1
+                Layout.fillWidth: true
+                Layout.leftMargin: 6
+                text: App.activeHost.name || "Local"
+                font.family: Theme.uiFont
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+                color: Theme.foreground
+                elide: Text.ElideRight
+            }
+
             OmComboBox {
                 id: hostCombo
+                visible: App.hosts.length > 1
                 Layout.fillWidth: true
                 flat: true
                 model: App.hosts
@@ -209,9 +223,10 @@ Rectangle {
                 delegate: Rectangle {
                     required property var modelData
                     readonly property bool isSelected: sidebar.currentSection === "vm" && App.selectedVmName === modelData.name
+                    readonly property string addressHint: sidebar.vmAddressHint(modelData)
 
                     width: vmList.width
-                    height: 46
+                    height: addressHint.length > 0 ? 46 : 36
                     radius: 6
                     color: isSelected ? Qt.alpha(Theme.accent, 0.13)
                                       : Qt.alpha(Theme.foreground, vmRowMouse.containsMouse ? 0.05 : 0)
@@ -265,7 +280,8 @@ Rectangle {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: sidebar.vmAddressHint(modelData)
+                                visible: addressHint.length > 0
+                                text: addressHint
                                 font.family: Theme.monoFont
                                 font.pixelSize: 11
                                 color: Theme.muted

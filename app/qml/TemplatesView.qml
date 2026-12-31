@@ -6,52 +6,8 @@ OmPage {
 
     signal newVmFromTemplate(string imageName, string imageKind)
 
-    component ImageSection: ColumnLayout {
-        id: section
-
-        property string title: ""
-        property var images: []
-        signal newVm(var image)
-
-        Layout.fillWidth: true
-        Layout.topMargin: 32
-        visible: images.length > 0
-        spacing: 0
-
-        OmSectionHeader { title: section.title }
-
-        Repeater {
-            model: section.images
-            delegate: OmListRow {
-                required property var modelData
-
-                title: modelData.name || ""
-                detail: {
-                    var parts = [App.formatBytes(modelData.size_bytes || 0)]
-                    if (modelData.virtual_size && modelData.virtual_size !== modelData.size_bytes) {
-                        parts.push(App.formatBytes(modelData.virtual_size) + " virtual")
-                    }
-                    if (modelData.kind !== "iso") parts.push(modelData.format || "qcow2")
-                    if (modelData.description) parts.push(modelData.description)
-                    return parts.join(" · ")
-                }
-
-                OmButton {
-                    text: "New VM"
-                    compact: true
-                    onClicked: section.newVm(modelData)
-                }
-
-                OmButton {
-                    text: "Delete"
-                    variant: "ghost"
-                    destructive: true
-                    compact: true
-                    onClicked: App.deleteImage(modelData.name)
-                }
-            }
-        }
-    }
+    readonly property var mergedImages: (App.baseTemplates || []).concat(App.installerIsos || [])
+    readonly property bool hasUpdate: !App.pullActive && App.imageUpdate.available === true
 
     RowLayout {
         Layout.fillWidth: true
@@ -72,7 +28,7 @@ OmPage {
 
             Text {
                 Layout.fillWidth: true
-                text: "Base templates and installer ISOs on " + (App.activeHost.name || "Local")
+                text: "Images on " + (App.activeHost.name || "Local") + ". Start a new VM from any of them."
                 font.family: Theme.uiFont
                 font.pixelSize: 13
                 color: Theme.muted
@@ -81,170 +37,151 @@ OmPage {
         }
 
         OmButton {
-            text: App.pullActive ? ("Pulling " + Math.round(App.pullPercent) + "%") : "Pull Omarchy Cloud"
+            visible: App.baseTemplates.length === 0 && !App.pullActive
+            text: "Pull Omarchy Cloud"
             variant: "primary"
-            enabled: !App.pullActive
             onClicked: App.pullImage("omarchy-cloud")
         }
     }
 
-    Rectangle {
+    // Status slot (pull progress or update available) + divider/progress hairline
+    ColumnLayout {
         Layout.fillWidth: true
-        Layout.topMargin: 16
-        visible: App.imageUpdate.available === true && !App.pullActive
-        implicitHeight: updateRow.implicitHeight + 24
-        radius: 8
-        color: Qt.alpha(Theme.accent, 0.08)
-        border.width: 1
-        border.color: Qt.alpha(Theme.accent, 0.25)
+        Layout.topMargin: 24
+        spacing: 0
 
         RowLayout {
-            id: updateRow
-            anchors.fill: parent
-            anchors.margins: 12
+            Layout.fillWidth: true
+            Layout.bottomMargin: 10
+            visible: App.pullActive
             spacing: 12
 
-            ColumnLayout {
+            Text {
                 Layout.fillWidth: true
-                spacing: 2
+                text: "Pulling " + (App.pullName || "omarchy-cloud")
+                font.family: Theme.uiFont
+                font.pixelSize: 13
+                font.weight: Font.Medium
+                color: Theme.foreground
+                elide: Text.ElideRight
+            }
 
-                Text {
-                    Layout.fillWidth: true
-                    text: "Update available: " + (App.imageUpdate.latest_name || ("omarchy-cloud-" + (App.imageUpdate.latest_version || "")))
-                    font.family: Theme.uiFont
-                    font.pixelSize: 13
-                    font.weight: Font.Medium
-                    color: Theme.foreground
-                    elide: Text.ElideRight
+            Text {
+                text: {
+                    var pct = Math.round(App.pullPercent) + "%"
+                    if (App.pullBytesTotal <= 0) return pct
+                    var total = App.formatBytes(App.pullBytesTotal)
+                    var done = App.formatBytes(App.pullBytesDone)
+                    var sp = total.lastIndexOf(" ")
+                    var unit = sp > 0 ? total.slice(sp) : ""
+                    if (unit.length > 0 && done.endsWith(unit)) done = done.slice(0, -unit.length)
+                    return done + " / " + total + " · " + pct
                 }
+                font.family: Theme.monoFont
+                font.pixelSize: 12
+                color: Theme.muted
+            }
+        }
 
-                Text {
-                    Layout.fillWidth: true
-                    text: {
-                        var parts = []
-                        if (App.imageUpdate.current_name) parts.push("Installed: " + App.imageUpdate.current_name)
-                        if (App.imageUpdate.size_bytes > 0) parts.push(App.formatBytes(App.imageUpdate.size_bytes))
-                        return parts.join(" · ")
-                    }
-                    visible: text.length > 0
-                    font.family: Theme.uiFont
-                    font.pixelSize: 12
-                    color: Theme.muted
-                    elide: Text.ElideRight
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.bottomMargin: 10
+            visible: root.hasUpdate
+            spacing: 12
+
+            Text {
+                Layout.fillWidth: true
+                text: {
+                    var name = App.imageUpdate.latest_name || ("omarchy-cloud-" + (App.imageUpdate.latest_version || ""))
+                    var size = App.imageUpdate.size_bytes > 0 ? (" · " + App.formatBytes(App.imageUpdate.size_bytes)) : ""
+                    return name + " available" + size
                 }
+                font.family: Theme.uiFont
+                font.pixelSize: 13
+                color: Theme.foreground
+                elide: Text.ElideRight
             }
 
             OmButton {
                 text: "Update"
                 variant: "primary"
                 compact: true
-                enabled: !App.pullActive
                 onClicked: App.pullImageUpdate()
             }
         }
-    }
 
-    Rectangle {
-        Layout.fillWidth: true
-        Layout.topMargin: 16
-        visible: App.pullActive
-        implicitHeight: pullCol.implicitHeight + 24
-        radius: 8
-        color: Qt.alpha(Theme.accent, 0.08)
-        border.width: 1
-        border.color: Qt.alpha(Theme.accent, 0.25)
-
-        ColumnLayout {
-            id: pullCol
-            anchors.fill: parent
-            anchors.margins: 12
-            spacing: 8
-
-            RowLayout {
-                Layout.fillWidth: true
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "Pulling " + (App.pullName || "omarchy-cloud") + "…"
-                    font.family: Theme.uiFont
-                    font.pixelSize: 13
-                    font.weight: Font.Medium
-                    color: Theme.foreground
-                }
-
-                Text {
-                    text: App.pullBytesTotal > 0
-                        ? (App.formatBytes(App.pullBytesDone) + " / " + App.formatBytes(App.pullBytesTotal) + " · " + Math.round(App.pullPercent) + "%")
-                        : (Math.round(App.pullPercent) + "%")
-                    font.family: Theme.monoFont
-                    font.pixelSize: 12
-                    color: Theme.muted
-                }
-            }
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: App.pullActive ? 2 : 1
+            color: Theme.border
 
             Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: 5
-                radius: 2.5
-                color: Qt.alpha(Theme.foreground, 0.12)
-
-                Rectangle {
-                    height: parent.height
-                    radius: parent.radius
-                    width: Math.max(0, Math.min(parent.width, parent.width * (App.pullPercent / 100.0)))
-                    color: Theme.accent
-                }
+                visible: App.pullActive
+                height: parent.height
+                width: Math.max(0, Math.min(parent.width, parent.width * (App.pullPercent / 100.0)))
+                color: Theme.accent
             }
         }
     }
 
-    ImageSection {
-        title: "Base Templates"
-        images: App.baseTemplates
-        onNewVm: function(image) { root.newVmFromTemplate(image.name, image.kind || "base") }
+    // Merged templates + ISOs list
+    Repeater {
+        model: root.mergedImages
+        delegate: OmListRow {
+            required property var modelData
+            readonly property bool isWarm: modelData.name === App.pool.image && (App.pool.target || 0) > 0
+            readonly property bool isIso: modelData.kind === "iso"
+
+            title: modelData.name || ""
+            monoTitle: true
+            tag: isWarm ? "Warm" : (isIso ? "ISO" : "")
+            tagTone: isWarm ? Theme.green : Theme.muted
+            detail: {
+                var parts = [App.formatBytes(modelData.size_bytes || 0)]
+                if (modelData.virtual_size && modelData.virtual_size !== modelData.size_bytes) {
+                    parts.push(App.formatBytes(modelData.virtual_size) + " disk")
+                }
+                if (modelData.description) parts.push(modelData.description)
+                return parts.join(" · ")
+            }
+
+            OmButton {
+                text: "New VM"
+                compact: true
+                onClicked: root.newVmFromTemplate(modelData.name, isIso ? "iso" : "base")
+            }
+
+            OmButton {
+                text: "Delete"
+                variant: "ghost"
+                destructive: true
+                compact: true
+                onClicked: App.deleteImage(modelData.name)
+            }
+        }
     }
 
-    ImageSection {
-        title: "Installer ISOs"
-        images: App.installerIsos
-        onNewVm: function(image) { root.newVmFromTemplate(image.name, "iso") }
-    }
-
-    ColumnLayout {
+    // Hairline empty row
+    Item {
         Layout.fillWidth: true
-        Layout.topMargin: 32
+        implicitHeight: 58
         visible: App.images.length === 0
-        spacing: 12
-
-        OmDivider { Layout.fillWidth: true }
 
         Text {
-            Layout.fillWidth: true
-            Layout.topMargin: 36
-            text: "No templates or ISOs on this host"
-            horizontalAlignment: Text.AlignHCenter
-            font.family: Theme.uiFont
-            font.pixelSize: 14
-            color: Theme.foreground
-        }
-
-        Text {
-            Layout.fillWidth: true
-            text: "Pull the Omarchy Cloud base image (~2.4 GB), or save any VM as a template."
-            horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            font.family: Theme.uiFont
-            font.pixelSize: 13
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            anchors.right: parent.right
+            text: "No templates yet. Pull Omarchy Cloud (about 2.4 GB) or save any VM as a template."
+            font.family: Theme.monoFont
+            font.pixelSize: 11
             color: Theme.muted
+            elide: Text.ElideRight
         }
 
-        OmButton {
-            Layout.alignment: Qt.AlignHCenter
-            Layout.topMargin: 6
-            text: App.pullActive ? ("Pulling… " + Math.round(App.pullPercent) + "%") : "Pull Omarchy Cloud"
-            variant: "primary"
-            enabled: !App.pullActive
-            onClicked: App.pullImage("omarchy-cloud")
+        OmDivider {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
         }
     }
 }

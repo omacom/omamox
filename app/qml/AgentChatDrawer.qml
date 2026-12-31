@@ -71,6 +71,32 @@ Rectangle {
         return list.length > 0 ? 0 : -1
     }
 
+    function activityLabel(act) {
+        var label = (act && act.label) ? String(act.label) : ""
+        if (!act || act.state !== "done" || label.length === 0) return label
+        var sp = label.indexOf(" ")
+        if (sp <= 0) return label
+        var past = ({
+            "Running": "Ran",
+            "Capturing": "Captured",
+            "Reading": "Read",
+            "Writing": "Wrote",
+            "Editing": "Edited",
+            "Creating": "Created",
+            "Restoring": "Restored",
+            "Clicking": "Clicked",
+            "Scrolling": "Scrolled",
+            "Typing": "Typed",
+            "Sending": "Sent",
+            "Waiting": "Waited",
+            "Checking": "Checked",
+            "Starting": "Started",
+            "Stopping": "Stopped",
+            "Listing": "Listed"
+        })[label.slice(0, sp)]
+        return past ? (past + label.slice(sp)) : label
+    }
+
     OmDivider {
         anchors.left: parent.left
         anchors.top: parent.top
@@ -486,7 +512,7 @@ Rectangle {
 
                                         Text {
                                             Layout.fillWidth: true
-                                            text: pill.modelData.label || ""
+                                            text: drawer.activityLabel(pill.modelData)
                                             font.family: Theme.monoFont
                                             font.pixelSize: 11
                                             color: Theme.foreground

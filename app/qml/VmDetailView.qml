@@ -31,8 +31,7 @@ Item {
         if (vm.tailscale_dns && vm.tailscale_dns.length > 0) return vm.tailscale_dns
         if (vm.tailscale_ip && vm.tailscale_ip.length > 0) return vm.tailscale_ip
         if (vm.network_mode === "bridge" && vm.guest_ips && vm.guest_ips.length > 0) return vm.guest_ips[0]
-        if (vm.ssh_port && vm.ssh_port > 0) return "127.0.0.1:" + vm.ssh_port
-        return "no IP"
+        return ""
     }
 
     function currentTerm() {
@@ -358,7 +357,8 @@ Item {
                             parts.push(vm.memory_mb >= 1024 ? (Math.round(vm.memory_mb / 102.4) / 10) + " GB"
                                                             : vm.memory_mb + " MB")
                         }
-                        parts.push(root.vmDisplayIp())
+                        var ip = root.vmDisplayIp()
+                        if (ip.length > 0) parts.push(ip)
                         return parts.join(" · ")
                     }
                 }
@@ -949,9 +949,8 @@ Item {
                         label: "Disk"
                         value: (vm.disk_gb || 0) + " GB" + (vm.disk_actual_bytes ? (" (" + App.formatBytes(vm.disk_actual_bytes) + " used)") : "")
                     }
-                    KeyValue { label: "Firmware"; value: vm.uefi ? "UEFI (OVMF)" : "BIOS" }
                     KeyValue { label: "Username"; value: vm.username || "omarchy" }
-                    KeyValue { label: "Network"; value: (vm.network_mode || "user") + (vm.ssh_port ? (" · port " + vm.ssh_port) : "") }
+                    KeyValue { label: "Network"; value: vm.network_mode === "bridge" ? "Bridge" : "Local" }
                     KeyValue {
                         label: "Isolation"
                         value: {
@@ -959,11 +958,20 @@ Item {
                             if (vm.isolate_network === true) flags.push("isolated network")
                             if (vm.pure_tailscale_ssh === true) flags.push("pure Tailscale SSH")
                             if (vm.tailscale_accept_routes === false) flags.push("no accept routes")
-                            return flags.length > 0 ? flags.join(" · ") : "—"
+                            return flags.join(" · ")
                         }
+                        visible: value.length > 0
                     }
-                    KeyValue { label: "Tailscale DNS"; value: vm.tailscale_dns || "—" }
-                    KeyValue { label: "Tailscale IP"; value: vm.tailscale_ip || "—" }
+                    KeyValue {
+                        label: "Tailscale DNS"
+                        value: vm.tailscale_dns || ""
+                        visible: value.length > 0
+                    }
+                    KeyValue {
+                        label: "Tailscale IP"
+                        value: vm.tailscale_ip || ""
+                        visible: value.length > 0
+                    }
                 }
 
                 OmSectionHeader {
