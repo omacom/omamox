@@ -22,6 +22,9 @@ Item {
     readonly property bool isRunning: vm.state === "running" || vm.state === "starting"
     readonly property bool isPaused: vm.state === "paused"
     readonly property bool isLocalHost: App.activeHost.isLocal === true
+    readonly property string vmSpecText: (vm.vcpus || 0) > 0
+        ? (vm.vcpus + " vCPU · " + Math.round((vm.memory_mb || 0) / 1024) + " GB")
+        : ""
 
     ListModel {
         id: termVmsModel
@@ -176,6 +179,8 @@ Item {
                         t.reconnect()
                     }
                 }
+            } else if (name.length > 0 && !isRunning && currentTermIdx >= 0) {
+                closeTerminalForVm(name)
             }
             syncDesktopConnection(becameRunning || restarted)
         }
@@ -507,11 +512,13 @@ Item {
 
             // TAB 0: Native Embedded Terminal (libghostty-vt + PTY, auto-falls back to Serial if SSH can't connect)
             Item {
+                id: terminalTab
+
                 Item {
                     anchors.fill: parent
                     anchors.leftMargin: 10
                     anchors.topMargin: 6
-                    visible: root.currentTermIdx >= 0
+                    visible: root.isRunning && root.currentTermIdx >= 0
 
                     Repeater {
                         id: termRepeater
@@ -592,23 +599,43 @@ Item {
 
                 ColumnLayout {
                     anchors.centerIn: parent
-                    spacing: 16
-                    visible: root.currentTermIdx < 0
+                    spacing: 18
+                    visible: !root.isRunning || root.currentTermIdx < 0
 
-                    Text {
+                    OmBootSplash {
                         Layout.alignment: Qt.AlignHCenter
-                        text: (vm.name || "") + " is " + (vm.state || "stopped")
-                        font.family: Theme.uiFont
-                        font.pixelSize: 14
-                        color: Theme.muted
+                        mode: root.isPaused ? "paused" : "standby"
+                        specText: root.vmSpecText
+                        maxWidth: Math.max(324, terminalTab.width - 96)
+                    }
+
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: 6
+
+                        Text {
+                            text: vm.name || ""
+                            font.family: Theme.uiFont
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                            color: Theme.foreground
+                        }
+
+                        Text {
+                            text: root.isPaused ? "is paused" : "is stopped"
+                            font.family: Theme.uiFont
+                            font.pixelSize: 14
+                            color: Theme.muted
+                        }
                     }
 
                     OmButton {
                         Layout.alignment: Qt.AlignHCenter
                         visible: !root.isRunning
-                        text: "Start Instance"
+                        enabled: !App.busy
+                        text: root.isPaused ? "Resume" : "Start"
                         variant: "primary"
-                        onClicked: App.startVm(vm.name)
+                        onClicked: root.isPaused ? App.resumeVm(vm.name) : App.startVm(vm.name)
                     }
                 }
             }
@@ -646,13 +673,17 @@ Item {
 
                     ColumnLayout {
                         anchors.centerIn: parent
-                        spacing: 16
+                        spacing: 18
 
                         OmBootSplash {
                             Layout.alignment: Qt.AlignHCenter
-                            active: screenTab.isConnecting
-                            errorState: screenTab.isError
+                            mode: screenTab.isError
+                                ? "error"
+                                : (screenTab.isConnecting
+                                    ? "connecting"
+                                    : (root.isPaused ? "paused" : "standby"))
                             label: "Connecting to " + (vm.name || "screen")
+                            specText: root.vmSpecText
                             maxWidth: Math.max(324, screenOverlay.width - 96)
                         }
 
@@ -661,14 +692,34 @@ Item {
                             visible: !root.isRunning || screenTab.isError
                             spacing: 6
 
+                            RowLayout {
+                                Layout.alignment: Qt.AlignHCenter
+                                visible: !root.isRunning
+                                spacing: 6
+
+                                Text {
+                                    text: vm.name || ""
+                                    font.family: Theme.uiFont
+                                    font.pixelSize: 14
+                                    font.weight: Font.DemiBold
+                                    color: Theme.foreground
+                                }
+
+                                Text {
+                                    text: root.isPaused ? "is paused" : "is stopped"
+                                    font.family: Theme.uiFont
+                                    font.pixelSize: 14
+                                    color: Theme.muted
+                                }
+                            }
+
                             Text {
                                 Layout.alignment: Qt.AlignHCenter
-                                text: !root.isRunning
-                                    ? ((vm.name || "") + " is " + (vm.state || "stopped"))
-                                    : "Couldn't reach the screen"
+                                visible: screenTab.isError
+                                text: "Couldn't reach the screen"
                                 font.family: Theme.uiFont
                                 font.pixelSize: 14
-                                color: screenTab.isError ? Theme.red : Theme.muted
+                                color: Theme.red
                             }
 
                             Text {
@@ -691,9 +742,10 @@ Item {
 
                             OmButton {
                                 visible: !root.isRunning
-                                text: "Start Instance"
+                                enabled: !App.busy
+                                text: root.isPaused ? "Resume" : "Start"
                                 variant: "primary"
-                                onClicked: App.startVm(vm.name)
+                                onClicked: root.isPaused ? App.resumeVm(vm.name) : App.startVm(vm.name)
                             }
 
                             OmButton {
