@@ -14,6 +14,7 @@ ComboBox {
     font.family: Theme.uiFont
     font.pixelSize: 13
     hoverEnabled: true
+    opacity: enabled ? 1.0 : 0.45
 
     contentItem: Text {
         leftPadding: control.flat ? 6 : 10
@@ -37,10 +38,10 @@ ComboBox {
 
     background: Rectangle {
         radius: 6
-        color: Qt.alpha(Theme.foreground, control.flat ? ((control.count > 0 && (control.hovered || control.popup.visible)) ? 0.07 : 0) : 0.04)
+        color: Qt.alpha(Theme.foreground, control.flat ? ((control.enabled && control.count > 0 && (control.hovered || control.popup.visible)) ? 0.07 : 0) : 0.04)
         border.width: control.flat ? 0 : 1
-        border.color: control.count > 0 && (control.visualFocus || control.popup.visible) ? Theme.accent
-                    : (control.count > 0 && control.hovered ? Theme.borderStrong : Theme.border)
+        border.color: control.enabled && control.count > 0 && (control.visualFocus || control.popup.visible) ? Theme.accent
+                    : (control.enabled && control.count > 0 && control.hovered ? Theme.borderStrong : Theme.border)
 
         Behavior on color { ColorAnimation { duration: 100 } }
         Behavior on border.color { ColorAnimation { duration: 100 } }

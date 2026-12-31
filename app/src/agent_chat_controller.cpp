@@ -2187,7 +2187,7 @@ void AgentChatController::applyMarkdownToDocument(QTextDocument* doc,
                 next.setFontFamilies({uiFont});
                 next.setProperty(QTextFormat::FontPixelSize, targetPx);
                 next.setForeground(isQuote ? muted : fg);
-                if (headingLevel > 0) {
+                if (headingLevel > 0 || orig.fontWeight() >= QFont::Bold) {
                     next.setFontWeight(QFont::DemiBold);
                 }
             }

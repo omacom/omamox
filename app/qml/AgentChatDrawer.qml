@@ -142,7 +142,7 @@ Rectangle {
                     Layout.fillWidth: true
                     flat: true
                     font.pixelSize: 12
-                    enabled: !AgentChat.busy && AgentChat.models.length > 0
+                    enabled: AgentChat.models.length > 0
                     model: AgentChat.models
                     textRole: "label"
                     placeholder: "Default"
