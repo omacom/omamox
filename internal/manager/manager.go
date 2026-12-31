@@ -342,9 +342,22 @@ func (m *Manager) killProcess(pid int, sig syscall.Signal) error {
 	return syscall.Kill(pid, sig)
 }
 
-// StartAutoStartVMs asynchronously starts all stopped VMs marked with AutoStart=true.
-// Intended to be invoked by the daemon on startup (not by offline CLI helpers or tests).
+// StartAutoStartVMs asynchronously starts all stopped VMs marked with AutoStart=true,
+// at most once per host boot so daemon restarts (e.g. package upgrades) do not reboot
+// VMs that the user manually stopped.
 func (m *Manager) StartAutoStartVMs() {
+	bootID := "boot"
+	if raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
+		if s := strings.TrimSpace(string(raw)); s != "" {
+			bootID = s
+		}
+	}
+	marker := filepath.Join(m.cfg.RuntimeDir, "autostart.boot_id")
+	if prev, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(prev)) == bootID {
+		return
+	}
+	_ = os.WriteFile(marker, []byte(bootID+"\n"), 0o600)
+
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()

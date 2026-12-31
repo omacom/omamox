@@ -1037,6 +1037,17 @@ func TestManagerSecurityHardeningBridgeAutoStartAndValidation(t *testing.T) {
 	if vNonAuto.State != model.StateStopped {
 		t.Fatalf("expected non-autostart iso-vm to stay stopped, got %s", vNonAuto.State)
 	}
+
+	// Stopping an auto-start VM and restarting the daemon within the same boot must not re-boot it.
+	if _, err := m.StopVM("auto-vm", true); err != nil {
+		t.Fatalf("StopVM auto-vm: %v", err)
+	}
+	m.StartAutoStartVMs()
+	time.Sleep(100 * time.Millisecond)
+	vAutoAfterRestart, _ := m.GetVM("auto-vm")
+	if vAutoAfterRestart.State != model.StateStopped {
+		t.Fatalf("expected stopped auto-vm to remain stopped across daemon restart, got %s", vAutoAfterRestart.State)
+	}
 }
 
 func TestManagerFastBootDirectKernelWarmSnapshotAndFastReconcile(t *testing.T) {
