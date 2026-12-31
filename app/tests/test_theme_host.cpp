@@ -61,6 +61,44 @@ private slots:
         QCOMPARE(tm.green(), QColor(QStringLiteral("#34c759")));
     }
 
+    void liveFollowsOmarchyThemeSwitch() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString currentDir = tmp.filePath(QStringLiteral("omarchy/current"));
+        const QString themeDir = QDir(currentDir).filePath(QStringLiteral("theme"));
+        QVERIFY(QDir().mkpath(themeDir));
+
+        auto writeFile = [](const QString& path, const QByteArray& data) {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            QCOMPARE(f.write(data), data.size());
+        };
+
+        writeFile(QDir(themeDir).filePath(QStringLiteral("colors.toml")),
+                  "mode = \"dark\"\nbackground = \"#1a1b26\"\nforeground = \"#a9b1d6\"\naccent = \"#7aa2f7\"\n");
+
+        ThemeManager tm(nullptr, currentDir);
+        QVERIFY(!tm.isLight());
+        QCOMPARE(tm.background(), QColor(QStringLiteral("#1a1b26")));
+        QCOMPARE(tm.accent(), QColor(QStringLiteral("#7aa2f7")));
+
+        // Simulate Omarchy 4 atomic theme switch (replace theme dir + bump theme.generation)
+        QSignalSpy spy(&tm, &ThemeManager::themeChanged);
+        const QString nextTheme = tmp.filePath(QStringLiteral("next-theme"));
+        QVERIFY(QDir().mkpath(nextTheme));
+        writeFile(QDir(nextTheme).filePath(QStringLiteral("colors.toml")),
+                  "mode = \"light\"\nbackground = \"#f4ede3\"\nforeground = \"#2a2018\"\naccent = \"#8a5a28\"\nbright_red = \"#9c4527\"\n");
+        QVERIFY(QDir(themeDir).removeRecursively());
+        QVERIFY(QDir().rename(nextTheme, themeDir));
+        writeFile(QDir(currentDir).filePath(QStringLiteral("theme.generation")), "2\n");
+
+        QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 1 && tm.isLight(), 2000);
+        QCOMPARE(tm.background(), QColor(QStringLiteral("#f4ede3")));
+        QCOMPARE(tm.foreground(), QColor(QStringLiteral("#2a2018")));
+        QCOMPARE(tm.accent(), QColor(QStringLiteral("#8a5a28")));
+        QCOMPARE(tm.ansiPalette().at(9), QColor(QStringLiteral("#9c4527")));
+    }
+
     void hostStoreCorruptFilePreserved() {
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());

@@ -14,7 +14,10 @@ namespace omamox {
 namespace {
 
 double relativeLuminance(const QColor& c) {
-    return (0.2126 * c.red() + 0.7152 * c.green() + 0.0722 * c.blue()) / 255.0;
+    auto linear = [](double v) {
+        return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(c.redF()) + 0.7152 * linear(c.greenF()) + 0.0722 * linear(c.blueF());
 }
 
 QColor mixColor(const QColor& a, const QColor& b, double t) {
@@ -60,27 +63,38 @@ QColor pickGreenColor(const QHash<QString, QColor>& colors, const QColor& accent
     return (accent != crisp) ? crisp : QColor(QStringLiteral("#9ece6a"));
 }
 
-QString omarchyThemeDir() {
+QStringList omarchyCurrentDirs(const QString& overrideDir) {
+    if (!overrideDir.trimmed().isEmpty()) {
+        return {QDir::cleanPath(overrideDir.trimmed())};
+    }
+    QStringList dirs;
+    const QString home = QDir::homePath();
+    const QString xdgState = qEnvironmentVariable("XDG_STATE_HOME").trimmed();
+    if (!xdgState.isEmpty()) {
+        dirs << QDir(xdgState).filePath(QStringLiteral("omarchy/current"));
+    } else if (!home.isEmpty()) {
+        dirs << QDir(home).filePath(QStringLiteral(".local/state/omarchy/current"));
+    }
     const QString xdgConfig = qEnvironmentVariable("XDG_CONFIG_HOME").trimmed();
     if (!xdgConfig.isEmpty()) {
-        return QDir(xdgConfig).filePath(QStringLiteral("omarchy/current/theme"));
+        dirs << QDir(xdgConfig).filePath(QStringLiteral("omarchy/current"));
+    } else if (!home.isEmpty()) {
+        dirs << QDir(home).filePath(QStringLiteral(".config/omarchy/current"));
     }
-    const QString home = QDir::homePath();
-    if (!home.isEmpty()) {
-        return QDir(home).filePath(QStringLiteral(".config/omarchy/current/theme"));
-    }
-    return {};
+    dirs.removeDuplicates();
+    return dirs;
 }
 
 } // namespace
 
-ThemeManager::ThemeManager(QObject* parent)
-    : QObject(parent) {
+ThemeManager::ThemeManager(QObject* parent, const QString& currentDirOverride)
+    : QObject(parent)
+    , m_currentDirOverride(currentDirOverride) {
     detectFonts();
     applyTokyoNightDefaults();
 
     m_reloadTimer.setSingleShot(true);
-    m_reloadTimer.setInterval(60);
+    m_reloadTimer.setInterval(80);
     connect(&m_reloadTimer, &QTimer::timeout, this, [this]() {
         reload();
         setupWatcher();
@@ -193,44 +207,61 @@ void ThemeManager::deriveSurfaces(const QColor& bg, const QColor& fg, bool light
 }
 
 void ThemeManager::setupWatcher() {
-    if (!m_watcher.files().isEmpty()) {
-        m_watcher.removePaths(m_watcher.files());
-    }
-    if (!m_watcher.directories().isEmpty()) {
-        m_watcher.removePaths(m_watcher.directories());
+    const QStringList existing = m_watcher.files() + m_watcher.directories();
+    if (!existing.isEmpty()) {
+        m_watcher.removePaths(existing);
     }
 
-    const QString dirPath = omarchyThemeDir();
-    if (dirPath.isEmpty()) {
-        return;
-    }
-    QFileInfo dirInfo(dirPath);
-    if (dirInfo.exists()) {
-        m_watcher.addPath(dirPath);
-        const QString canonical = dirInfo.canonicalFilePath();
-        if (!canonical.isEmpty() && canonical != dirPath) {
-            m_watcher.addPath(canonical);
+    QStringList watchPaths;
+    for (const QString& currentDir : omarchyCurrentDirs(m_currentDirOverride)) {
+        // Watch nearest existing ancestor so creating omarchy/current later still fires without restart.
+        QString ancestor = currentDir;
+        while (!QFileInfo::exists(ancestor) && ancestor != QLatin1String("/") && !ancestor.isEmpty()) {
+            const QString parent = QFileInfo(ancestor).absolutePath();
+            if (parent == ancestor) break;
+            ancestor = parent;
+        }
+        if (QFileInfo::exists(ancestor)) {
+            watchPaths << ancestor;
+            const QString ancestorParent = QFileInfo(ancestor).absolutePath();
+            if (QFileInfo::exists(ancestorParent)) {
+                watchPaths << ancestorParent;
+            }
+        }
+
+        const QString themeDir = QDir(currentDir).filePath(QStringLiteral("theme"));
+        const QString colorsFile = QDir(themeDir).filePath(QStringLiteral("colors.toml"));
+        const QString genFile = QDir(currentDir).filePath(QStringLiteral("theme.generation"));
+
+        for (const QString& candidate : {currentDir, themeDir, colorsFile, genFile}) {
+            if (QFileInfo::exists(candidate)) {
+                watchPaths << candidate;
+                const QString canonical = QFileInfo(candidate).canonicalFilePath();
+                if (!canonical.isEmpty() && canonical != candidate && QFileInfo::exists(canonical)) {
+                    watchPaths << canonical;
+                }
+            }
         }
     }
-    const QString parentPath = dirInfo.dir().path();
-    if (QFileInfo::exists(parentPath)) {
-        m_watcher.addPath(parentPath);
-    }
-    const QString filePath = QDir(dirPath).filePath(QStringLiteral("colors.toml"));
-    if (QFileInfo::exists(filePath)) {
-        m_watcher.addPath(filePath);
+
+    watchPaths.removeDuplicates();
+    for (const QString& p : watchPaths) {
+        m_watcher.addPath(p);
     }
 }
 
 void ThemeManager::reload() {
     bool loaded = false;
-    const QString dirPath = omarchyThemeDir();
-    if (!dirPath.isEmpty()) {
-        const QString tomlPath = QDir(dirPath).filePath(QStringLiteral("colors.toml"));
+    for (const QString& currentDir : omarchyCurrentDirs(m_currentDirOverride)) {
+        const QString themeDir = QDir(currentDir).filePath(QStringLiteral("theme"));
+        const QString tomlPath = QDir(themeDir).filePath(QStringLiteral("colors.toml"));
         QFile tomlFile(tomlPath);
         if (tomlFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            const bool lightMarker = QFileInfo::exists(QDir(dirPath).filePath(QStringLiteral("light.mode")));
-            loaded = loadFromColorsToml(QString::fromUtf8(tomlFile.readAll()), lightMarker);
+            const bool lightMarker = QFileInfo::exists(QDir(themeDir).filePath(QStringLiteral("light.mode")));
+            if (loadFromColorsToml(QString::fromUtf8(tomlFile.readAll()), lightMarker)) {
+                loaded = true;
+                break;
+            }
         }
     }
 
@@ -271,10 +302,12 @@ bool ThemeManager::loadFromColorsToml(const QString& content, bool forceLight) {
             }
         }
 
-        if (key == QLatin1String("mode")) {
+        if (key == QLatin1String("mode") || key == QLatin1String("theme_type")) {
             const QString lower = val.toLower();
             if (lower == QLatin1String("light") || lower == QLatin1String("dark")) {
-                mode = lower;
+                if (key == QLatin1String("mode") || mode.isEmpty()) {
+                    mode = lower;
+                }
             }
             continue;
         }
@@ -301,7 +334,7 @@ bool ThemeManager::loadFromColorsToml(const QString& content, bool forceLight) {
     m_magenta = pickColor(colors, {QStringLiteral("magenta"), QStringLiteral("color5"), QStringLiteral("color13")}, QColor(QStringLiteral("#bb9af7")));
 
     QColor explicitMuted;
-    for (const QString& k : {QStringLiteral("muted"), QStringLiteral("color8")}) {
+    for (const QString& k : {QStringLiteral("muted"), QStringLiteral("dark_foreground"), QStringLiteral("color8")}) {
         if (colors.contains(k)) {
             explicitMuted = colors.value(k);
             break;
@@ -310,13 +343,17 @@ bool ThemeManager::loadFromColorsToml(const QString& content, bool forceLight) {
     deriveSurfaces(bg, fg, light, explicitMuted);
 
     const std::array<QColor, 16> fallbackAnsi = {
-        light ? mixColor(fg, bg, 0.2) : mixColor(bg, Qt::black, 0.2),
+        pickColor(colors, {QStringLiteral("dark_background")}, light ? mixColor(fg, bg, 0.2) : mixColor(bg, Qt::black, 0.2)),
         m_red, m_green, m_yellow, m_blue, m_magenta, m_cyan,
         mixColor(fg, bg, 0.15),
         m_muted,
-        m_red.lighter(110), m_green.lighter(110), m_yellow.lighter(110),
-        m_blue.lighter(110), m_magenta.lighter(110), m_cyan.lighter(110),
-        fg,
+        pickColor(colors, {QStringLiteral("bright_red")}, m_red.lighter(110)),
+        pickColor(colors, {QStringLiteral("bright_green")}, m_green.lighter(110)),
+        pickColor(colors, {QStringLiteral("bright_yellow")}, m_yellow.lighter(110)),
+        pickColor(colors, {QStringLiteral("bright_blue")}, m_blue.lighter(110)),
+        pickColor(colors, {QStringLiteral("bright_magenta")}, m_magenta.lighter(110)),
+        pickColor(colors, {QStringLiteral("bright_cyan")}, m_cyan.lighter(110)),
+        pickColor(colors, {QStringLiteral("bright_foreground")}, fg),
     };
 
     for (int i = 0; i < 16; ++i) {

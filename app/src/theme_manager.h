@@ -34,7 +34,7 @@ class ThemeManager : public QObject {
     Q_PROPERTY(QVariantList ansiPalette READ ansiPaletteVariant NOTIFY themeChanged)
 
 public:
-    explicit ThemeManager(QObject* parent = nullptr);
+    explicit ThemeManager(QObject* parent = nullptr, const QString& currentDirOverride = QString());
 
     QColor background() const { return m_background; }
     QColor surface() const { return m_surface; }
@@ -73,6 +73,7 @@ private:
 
     QFileSystemWatcher m_watcher;
     QTimer m_reloadTimer;
+    QString m_currentDirOverride;
 
     QColor m_background;
     QColor m_surface;
