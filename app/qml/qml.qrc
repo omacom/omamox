@@ -2,6 +2,7 @@
     <qresource prefix="/Omamox">
         <file>Main.qml</file>
         <file>OmBadge.qml</file>
+        <file>OmBootSplash.qml</file>
         <file>OmButton.qml</file>
         <file>OmCheckBox.qml</file>
         <file>OmComboBox.qml</file>

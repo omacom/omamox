@@ -1570,7 +1570,11 @@ func waitForLocalSSHReady(ctx context.Context, client *api.Client, vm *model.VM)
 	stopAnim := startBootAnim(fmt.Sprintf("Waiting for %s to boot", vm.Name))
 	defer stopAnim()
 
-	deadline := time.Now().Add(60 * time.Second)
+	waitWindow := 60 * time.Second
+	if vm.StartedAt != nil && time.Since(*vm.StartedAt) > 90*time.Second {
+		waitWindow = 5 * time.Second
+	}
+	deadline := time.Now().Add(waitWindow)
 	lastStateCheck := time.Now()
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {

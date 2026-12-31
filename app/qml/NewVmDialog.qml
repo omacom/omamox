@@ -40,9 +40,6 @@ OmDialog {
         disposableCheck.checked = false
 
         isolateCheck.checked = App.defaults.isolate_network === true
-        pureTsCheck.checked = App.defaults.pure_tailscale_ssh === true
-        noAcceptRoutesCheck.checked = App.defaults.tailscale_accept_routes === false
-        headlessCheck.checked = App.defaults.headless === true
         tsKeyField.text = ""
         cloudInitArea.text = App.defaults.default_cloud_init || ""
 
@@ -98,9 +95,9 @@ OmDialog {
             ephemeral: disposableCheck.checked,
             startNow: true,
             isolateNetwork: isolateCheck.checked,
-            pureTailscaleSsh: pureTsCheck.checked,
-            tailscaleAcceptRoutes: !noAcceptRoutesCheck.checked,
-            headless: selectedMode === "tiny" && headlessCheck.checked,
+            pureTailscaleSsh: false,
+            tailscaleAcceptRoutes: !isolateCheck.checked,
+            headless: false,
             tailscaleAuthKey: tsKeyField.text.trim(),
             cloudInit: cloudInitArea.text
         }
@@ -237,12 +234,7 @@ OmDialog {
                         { value: "full", label: "Full" }
                     ]
                     value: dlg.selectedMode
-                    onActivated: function(mode) {
-                        dlg.selectedMode = mode
-                        if (mode === "full") {
-                            headlessCheck.checked = false
-                        }
-                    }
+                    onActivated: function(mode) { dlg.selectedMode = mode }
                 }
             }
 
@@ -391,12 +383,6 @@ OmDialog {
                     }
 
                     OmCheckBox {
-                        id: headlessCheck
-                        text: "Headless (no virtual display)"
-                        enabled: dlg.selectedMode === "tiny"
-                    }
-
-                    OmCheckBox {
                         id: isolateCheck
                         text: "Isolate guest network from host LAN and loopback"
                     }
@@ -411,21 +397,6 @@ OmDialog {
                         echoMode: TextInput.Password
                         monospace: true
                         placeholderText: "tskey-auth-..."
-                    }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
-
-                    OmCheckBox {
-                        id: pureTsCheck
-                        text: "Pure Tailscale SSH (disable sshd and host port forwarding)"
-                    }
-
-                    OmCheckBox {
-                        id: noAcceptRoutesCheck
-                        text: "Do not accept Tailscale subnet routes"
                     }
                 }
 

@@ -9,10 +9,7 @@ OmPage {
 
     property bool defaultsDirty: false
     property bool syncingDefaults: false
-    property bool advancedExpanded: false
-    property bool scriptExpanded: false
     property bool savedVisible: false
-    property int snapshotKeep: 0
     property string lastHostId: App.activeHostId
     readonly property int poolTarget: App.pool.target || 0
 
@@ -32,13 +29,6 @@ OmPage {
         return (mb % 1024 === 0) ? String(gb) : String(Math.round(gb * 10) / 10)
     }
 
-    function scriptSummary(text) {
-        var trimmed = String(text || "").trim()
-        if (trimmed.length === 0) return "None"
-        var lines = trimmed.split(/\r?\n/).length
-        return lines === 1 ? "1 line" : (lines + " lines")
-    }
-
     function poolTemplateName() {
         var configured = App.pool.image || ""
         for (var i = 0; i < App.baseTemplates.length; ++i) {
@@ -50,17 +40,10 @@ OmPage {
     function syncDefaultsFromApp() {
         syncingDefaults = true
         isoSwitch.checked = App.defaults.isolate_network === true
-        pureTsSwitch.checked = App.defaults.pure_tailscale_ssh === true
-        acceptRoutesSwitch.checked = App.defaults.tailscale_accept_routes !== false
-        headlessSwitch.checked = App.defaults.headless === true
         autoStartSwitch.checked = App.defaults.default_auto_start === true
         defaultVcpusField.text = (App.defaults.default_vcpus || 0) > 0 ? String(App.defaults.default_vcpus) : ""
         defaultMemField.text = mbToGbText(App.defaults.default_memory_mb || 0)
         defaultDiskField.text = (App.defaults.default_disk_gb || 0) > 0 ? String(App.defaults.default_disk_gb) : ""
-        memReserveField.text = mbToGbText(App.defaults.host_mem_reserve_mb || 0)
-        diskReserveField.text = (App.defaults.host_disk_reserve_gb || 0) > 0 ? String(App.defaults.host_disk_reserve_gb) : ""
-        maxVmsField.text = (App.defaults.max_vms || 0) > 0 ? String(App.defaults.max_vms) : ""
-        snapshotKeep = Math.max(0, App.defaults.snapshot_keep || 0)
         defaultCloudInitArea.text = App.defaults.default_cloud_init || ""
         defaultsDirty = false
         syncingDefaults = false
@@ -78,17 +61,17 @@ OmPage {
         if (syncingDefaults || !App.connected || !App.defaultsSupported) return
         App.saveDefaults({
             isolate_network: isoSwitch.checked,
-            pure_tailscale_ssh: pureTsSwitch.checked,
-            tailscale_accept_routes: acceptRoutesSwitch.checked,
-            headless: headlessSwitch.checked,
+            pure_tailscale_ssh: false,
+            tailscale_accept_routes: !isoSwitch.checked,
+            headless: false,
             default_auto_start: autoStartSwitch.checked,
             default_vcpus: intOrZero(defaultVcpusField.text),
             default_memory_mb: gbToMb(defaultMemField.text),
             default_disk_gb: intOrZero(defaultDiskField.text),
-            host_mem_reserve_mb: gbToMb(memReserveField.text),
-            host_disk_reserve_gb: intOrZero(diskReserveField.text),
-            max_vms: intOrZero(maxVmsField.text),
-            snapshot_keep: snapshotKeep,
+            host_mem_reserve_mb: App.defaults.host_mem_reserve_mb || 0,
+            host_disk_reserve_gb: App.defaults.host_disk_reserve_gb || 0,
+            max_vms: App.defaults.max_vms || 0,
+            snapshot_keep: 0,
             default_cloud_init: defaultCloudInitArea.text
         })
         savedVisible = true
@@ -127,7 +110,6 @@ OmPage {
             if (root.lastHostId !== App.activeHostId) {
                 saveDebounce.stop()
                 root.lastHostId = App.activeHostId
-                root.scriptExpanded = false
                 syncDefaultsFromApp()
             }
         }
@@ -366,16 +348,6 @@ OmPage {
         }
 
         SettingRow {
-            label: "Headless"
-
-            OmSwitch {
-                id: headlessSwitch
-                enabled: App.connected && App.defaultsSupported
-                onToggled: root.saveNow()
-            }
-        }
-
-        SettingRow {
             label: "Start on boot"
 
             OmSwitch {
@@ -395,176 +367,19 @@ OmPage {
             }
         }
 
-        SettingRow {
-            label: "Keep snapshots"
-
-            OmSegmentedControl {
-                compact: true
-                enabled: App.connected && App.defaultsSupported
-                opacity: enabled ? 1.0 : 0.4
-                model: {
-                    var opts = [
-                        { value: 0, label: "Off" },
-                        { value: 3, label: "3" },
-                        { value: 5, label: "5" },
-                        { value: 10, label: "10" }
-                    ]
-                    var k = root.snapshotKeep
-                    if (k > 0 && k !== 3 && k !== 5 && k !== 10) {
-                        opts.push({ value: k, label: String(k) })
-                        opts.sort(function(a, b) { return a.value - b.value })
-                    }
-                    return opts
-                }
-                value: root.snapshotKeep
-                onActivated: function(v) {
-                    if (root.snapshotKeep === v) return
-                    root.snapshotKeep = v
-                    root.saveNow()
-                }
-            }
-        }
-
-        // Collapsible Advanced disclosure
-        Item {
+        OmField {
             Layout.fillWidth: true
-            Layout.topMargin: 20
-            implicitHeight: 28
+            Layout.topMargin: 18
+            label: "Setup script"
+            hint: "#cloud-config or #!/bin/bash"
 
-            RowLayout {
-                anchors.fill: parent
-                spacing: 6
-
-                OmIcon {
-                    name: root.advancedExpanded ? "chevron-down" : "chevron-right"
-                    color: advancedMouse.containsMouse ? Theme.foreground : Theme.muted
-                }
-
-                Text {
-                    text: "Advanced"
-                    font.family: Theme.uiFont
-                    font.pixelSize: 13
-                    font.weight: Font.Medium
-                    color: Theme.foreground
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    Layout.leftMargin: 4
-                    text: "Limits · Tailscale · Setup script"
-                    font.family: Theme.uiFont
-                    font.pixelSize: 12
-                    color: Theme.muted
-                    elide: Text.ElideRight
-                }
-            }
-
-            MouseArea {
-                id: advancedMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.advancedExpanded = !root.advancedExpanded
-            }
-        }
-
-        ColumnLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: 8
-            visible: root.advancedExpanded
-            spacing: 0
-
-            OmDivider { Layout.fillWidth: true }
-
-            SettingRow {
-                label: "Limits"
-
-                UnitLabel { text: "Max VMs" }
-                CompactNumberField {
-                    id: maxVmsField
-                    placeholderText: "off"
-                }
-
-                UnitLabel {
-                    Layout.leftMargin: 8
-                    text: "Reserve RAM"
-                }
-                CompactNumberField {
-                    id: memReserveField
-                    placeholderText: "off"
-                }
-                UnitLabel { text: "GB" }
-
-                UnitLabel {
-                    Layout.leftMargin: 8
-                    text: "Reserve disk"
-                }
-                CompactNumberField {
-                    id: diskReserveField
-                    placeholderText: "off"
-                }
-                UnitLabel { text: "GB" }
-            }
-
-            SettingRow {
-                label: "Tailscale SSH only"
-
-                OmSwitch {
-                    id: pureTsSwitch
-                    enabled: App.connected && App.defaultsSupported
-                    onToggled: root.saveNow()
-                }
-            }
-
-            SettingRow {
-                label: "Accept subnet routes"
-
-                OmSwitch {
-                    id: acceptRoutesSwitch
-                    enabled: App.connected && App.defaultsSupported
-                    onToggled: root.saveNow()
-                }
-            }
-
-            SettingRow {
-                label: "Setup script"
-                showDivider: !root.scriptExpanded
-
-                Text {
-                    text: root.scriptSummary(defaultCloudInitArea.text)
-                    font.family: Theme.monoFont
-                    font.pixelSize: 12
-                    color: Theme.muted
-                }
-
-                OmButton {
-                    text: root.scriptExpanded ? "Done" : "Edit"
-                    variant: "ghost"
-                    compact: true
-                    onClicked: {
-                        if (root.scriptExpanded && root.defaultsDirty) {
-                            root.saveNow()
-                        }
-                        root.scriptExpanded = !root.scriptExpanded
-                    }
-                }
-            }
-
-            ColumnLayout {
+            OmTextArea {
+                id: defaultCloudInitArea
                 Layout.fillWidth: true
-                visible: root.scriptExpanded
-                spacing: 12
-
-                OmTextArea {
-                    id: defaultCloudInitArea
-                    Layout.fillWidth: true
-                    minimumHeight: 130
-                    enabled: App.connected && App.defaultsSupported
-                    placeholderText: "#cloud-config\npackages:\n  - ripgrep\n  - fd"
-                    onTextChanged: root.scheduleSave()
-                }
-
-                OmDivider { Layout.fillWidth: true }
+                minimumHeight: 130
+                enabled: App.connected && App.defaultsSupported
+                placeholderText: "#cloud-config\npackages:\n  - ripgrep\n  - fd"
+                onTextChanged: root.scheduleSave()
             }
         }
     }

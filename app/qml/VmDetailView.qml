@@ -645,79 +645,29 @@ Item {
 
                     ColumnLayout {
                         anchors.centerIn: parent
-                        spacing: 18
+                        spacing: 16
 
-                        // CRT power-on monitor glyph
-                        Rectangle {
-                            id: crtTube
+                        OmBootSplash {
                             Layout.alignment: Qt.AlignHCenter
-                            width: 120
-                            height: 76
-                            radius: 8
-                            color: "transparent"
-                            border.width: 1
-                            border.color: screenTab.isError ? Qt.alpha(Theme.red, 0.55) : Theme.border
-
-                            Rectangle {
-                                id: crtBeam
-                                anchors.centerIn: parent
-                                visible: root.isRunning
-                                width: screenTab.isError ? 88 : 4
-                                height: 2
-                                radius: 1
-                                color: screenTab.isError ? Theme.red : Theme.accent
-                                opacity: screenTab.isError ? 0.85 : 1.0
-                            }
-
-                            SequentialAnimation {
-                                id: crtLoop
-                                running: screenTab.isConnecting && screenOverlay.visible
-                                loops: Animation.Infinite
-                                onRunningChanged: {
-                                    if (!running) {
-                                        crtBeam.width = screenTab.isError ? 88 : 4
-                                        crtBeam.height = 2
-                                        crtBeam.opacity = screenTab.isError ? 0.85 : 1.0
-                                    }
-                                }
-                                NumberAnimation { target: crtBeam; property: "width"; from: 4; to: 88; duration: 420; easing.type: Easing.OutCubic }
-                                ParallelAnimation {
-                                    NumberAnimation { target: crtBeam; property: "height"; from: 2; to: 44; duration: 520; easing.type: Easing.OutQuad }
-                                    NumberAnimation { target: crtBeam; property: "opacity"; from: 1.0; to: 0.14; duration: 520 }
-                                }
-                                PauseAnimation { duration: 600 }
-                                ParallelAnimation {
-                                    NumberAnimation { target: crtBeam; property: "height"; to: 2; duration: 180; easing.type: Easing.InQuad }
-                                    NumberAnimation { target: crtBeam; property: "opacity"; to: 1.0; duration: 180 }
-                                }
-                                NumberAnimation { target: crtBeam; property: "width"; to: 4; duration: 260; easing.type: Easing.InCubic }
-                                PauseAnimation { duration: 500 }
-                            }
+                            active: screenTab.isConnecting
+                            errorState: screenTab.isError
+                            label: "Connecting to " + (vm.name || "screen")
+                            maxWidth: Math.max(324, screenOverlay.width - 96)
                         }
 
                         ColumnLayout {
                             Layout.alignment: Qt.AlignHCenter
+                            visible: !root.isRunning || screenTab.isError
                             spacing: 6
 
                             Text {
-                                id: screenCaption
-                                property int dotCount: 0
                                 Layout.alignment: Qt.AlignHCenter
                                 text: !root.isRunning
                                     ? ((vm.name || "") + " is " + (vm.state || "stopped"))
-                                    : (screenTab.isError
-                                       ? "Couldn't reach the screen"
-                                       : ("Connecting to screen" + ".".repeat(dotCount) + " ".repeat(3 - dotCount)))
-                                font.family: screenTab.isConnecting ? Theme.monoFont : Theme.uiFont
-                                font.pixelSize: screenTab.isConnecting ? 12 : 14
+                                    : "Couldn't reach the screen"
+                                font.family: Theme.uiFont
+                                font.pixelSize: 14
                                 color: screenTab.isError ? Theme.red : Theme.muted
-
-                                Timer {
-                                    interval: 400
-                                    repeat: true
-                                    running: screenTab.isConnecting && screenOverlay.visible
-                                    onTriggered: screenCaption.dotCount = (screenCaption.dotCount + 1) % 4
-                                }
                             }
 
                             Text {
@@ -774,7 +724,7 @@ Item {
                 function submitSnapshot() {
                     if (!vm || !vm.name) return
                     var diskOnly = !root.isRunning || captureMode === "disk"
-                    App.createSnapshot(vm.name, snapNameInput.text.trim(), diskOnly, App.defaults.snapshot_keep || 0)
+                    App.createSnapshot(vm.name, snapNameInput.text.trim(), diskOnly, 0)
                     snapNameInput.text = ""
                 }
 
@@ -905,28 +855,6 @@ Item {
                             anchors.right: parent.right
                             anchors.bottom: parent.bottom
                         }
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.topMargin: 12
-                    visible: (App.defaults.snapshot_keep || 0) > 0 && App.snapshots.length > (App.defaults.snapshot_keep || 0)
-                    spacing: 12
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: App.snapshots.length + " snapshots · keeping " + App.defaults.snapshot_keep
-                        font.family: Theme.monoFont
-                        font.pixelSize: 11
-                        color: Theme.muted
-                    }
-
-                    OmButton {
-                        text: "Prune to " + App.defaults.snapshot_keep
-                        variant: "ghost"
-                        compact: true
-                        onClicked: App.pruneSnapshots(vm.name, App.defaults.snapshot_keep)
                     }
                 }
             }
