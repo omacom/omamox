@@ -31,8 +31,7 @@ Item {
         if (vm.tailscale_dns && vm.tailscale_dns.length > 0) return vm.tailscale_dns
         if (vm.tailscale_ip && vm.tailscale_ip.length > 0) return vm.tailscale_ip
         if (vm.network_mode === "bridge" && vm.guest_ips && vm.guest_ips.length > 0) return vm.guest_ips[0]
-        if (vm.ssh_port && vm.ssh_port > 0) return "127.0.0.1:" + vm.ssh_port
-        return "no IP"
+        return ""
     }
 
     function currentTerm() {
@@ -358,7 +357,8 @@ Item {
                             parts.push(vm.memory_mb >= 1024 ? (Math.round(vm.memory_mb / 102.4) / 10) + " GB"
                                                             : vm.memory_mb + " MB")
                         }
-                        parts.push(root.vmDisplayIp())
+                        var ip = root.vmDisplayIp()
+                        if (ip.length > 0) parts.push(ip)
                         return parts.join(" · ")
                     }
                 }
