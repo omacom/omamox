@@ -223,8 +223,8 @@ OmDialog {
             }
 
             OmField {
-                label: "Mode"
-                hint: dlg.selectedMode === "tiny" ? "Hyprland only · ~400 MB" : "Full Quickshell desktop"
+                label: "Omarchy"
+                hint: dlg.selectedMode === "tiny" ? "~400MB RAM" : "~900MB RAM"
 
                 OmSegmentedControl {
                     Layout.fillWidth: true
