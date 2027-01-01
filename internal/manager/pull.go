@@ -182,13 +182,24 @@ func (m *Manager) resolvePullShortcut(spec pullSpec) (pullSpec, error) {
 func (m *Manager) resolvePullShortcutForArch(spec pullSpec, arch string) (pullSpec, error) {
 	shortcut := strings.ToLower(strings.TrimSpace(spec.URL))
 	channel := "stable"
+	explicitChannel := false
 	if strings.HasSuffix(shortcut, "-edge") {
 		channel = "edge"
+		explicitChannel = true
+	} else if strings.HasSuffix(shortcut, "-rc") {
+		channel = "rc"
+		explicitChannel = true
+	} else if strings.HasSuffix(shortcut, "-stable") {
+		channel = "stable"
+		explicitChannel = true
 	}
 
 	switch shortcut {
-	case "", "omarchy-cloud", "omarchy-cloud-edge":
-		if envURL := strings.TrimSpace(os.Getenv("OMAMOX_CLOUD_IMAGE_URL")); envURL != "" && channel == "stable" {
+	case "", "omarchy-cloud", "omarchy-cloud-stable", "omarchy-cloud-rc", "omarchy-cloud-edge":
+		if !explicitChannel {
+			channel = m.hostCloudTrack()
+		}
+		if envURL := strings.TrimSpace(os.Getenv("OMAMOX_CLOUD_IMAGE_URL")); envURL != "" && !explicitChannel {
 			spec.URL = envURL
 			spec.Name = firstNonEmpty(spec.Name, "omarchy-cloud")
 			if spec.Kind == "" {
@@ -198,17 +209,7 @@ func (m *Manager) resolvePullShortcutForArch(spec pullSpec, arch string) (pullSp
 			spec.TinyReady = true
 			return spec, nil
 		}
-		cloudChannelFor := func(ch string) string {
-			if arch == "aarch64" {
-				return "cloud-" + ch + "-aarch64"
-			}
-			return "cloud-" + ch
-		}
-		candidates := []string{cloudChannelFor(channel), channel}
-		if channel == "stable" {
-			// Fall back to nightly cloud-edge until a cloud-stable channel is published.
-			candidates = append(candidates, cloudChannelFor("edge"))
-		}
+		candidates := cloudManifestCandidates(channel, arch)
 		var mf *omarchyManifest
 		var imgURL, imgSHA, imgVer string
 		var lastErr error

@@ -106,3 +106,78 @@ func TestCheckAndStartImageUpdateCachingAndComparison(t *testing.T) {
 		t.Fatalf("expected up-to-date after pull: %+v", info)
 	}
 }
+
+func TestCloudUpdatesFollowHostChannelAndAutoPull(t *testing.T) {
+	payload := []byte("omarchy-cloud-channel-payload")
+	sum := sha256.Sum256(payload)
+	shaHex := hex.EncodeToString(sum[:])
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cloud-stable/latest.json", "/cloud-stable-aarch64/latest.json":
+			fmt.Fprintf(w, `{"version":"4.6.3","channel":"cloud-stable","size":%d,"cloud":{"qcow2_url":"%s/stable.qcow2","sha256":"%s","size":%d}}`,
+				len(payload), srv.URL, shaHex, len(payload))
+		case "/cloud-rc/latest.json", "/cloud-rc-aarch64/latest.json":
+			fmt.Fprintf(w, `{"version":"2027.01.02.10","channel":"cloud-rc","size":%d,"cloud":{"qcow2_url":"%s/rc.qcow2","sha256":"%s","size":%d}}`,
+				len(payload), srv.URL, shaHex, len(payload))
+		case "/cloud-edge/latest.json", "/cloud-edge-aarch64/latest.json":
+			fmt.Fprintf(w, `{"version":"2027.01.02.11","channel":"cloud-edge","size":%d,"cloud":{"qcow2_url":"%s/edge.qcow2","sha256":"%s","size":%d}}`,
+				len(payload), srv.URL, shaHex, len(payload))
+		case "/stable.qcow2", "/rc.qcow2", "/edge.qcow2":
+			_, _ = w.Write(payload)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	var currentChannel atomic.Value
+	currentChannel.Store("stable")
+
+	m, _ := newTestManager(t)
+	m.ops.manifestBaseURL = srv.URL
+	m.ops.hostChannel = func() string { return currentChannel.Load().(string) }
+
+	// stable -> cloud-stable
+	info, err := m.CheckImageUpdate(false)
+	if err != nil || info.LatestVersion != "4.6.3" {
+		t.Fatalf("expected stable 4.6.3, got %+v err=%v", info, err)
+	}
+
+	// rc -> cloud-rc (cache invalidates automatically on channel change)
+	currentChannel.Store("rc")
+	info, err = m.CheckImageUpdate(false)
+	if err != nil || info.LatestVersion != "2027.01.02.10" {
+		t.Fatalf("expected rc 2027.01.02.10, got %+v err=%v", info, err)
+	}
+
+	// dev -> cloud-edge
+	currentChannel.Store("dev")
+	info, err = m.CheckImageUpdate(false)
+	if err != nil || info.LatestVersion != "2027.01.02.11" {
+		t.Fatalf("expected dev->edge 2027.01.02.11, got %+v err=%v", info, err)
+	}
+
+	// Seed an older cloud image and verify StartAutoImageUpdater automatically pulls the channel's latest image.
+	if err := m.store.PutImage(&model.Image{
+		Name:      "omarchy-cloud-2027.01.01.1",
+		Kind:      model.ImageKindBase,
+		Format:    "qcow2",
+		TinyReady: true,
+		CreatedAt: time.Now().Add(-24 * time.Hour).UTC(),
+	}); err != nil {
+		t.Fatalf("PutImage old: %v", err)
+	}
+	m.ops.autoUpdateInterval = 20 * time.Millisecond
+	m.StartAutoImageUpdater()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if img, err := m.store.GetImage("omarchy-cloud-2027.01.02.11"); err == nil && img != nil {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("expected StartAutoImageUpdater to pull omarchy-cloud-2027.01.02.11")
+}

@@ -335,6 +335,7 @@ func cmdDaemon(cfg config.Config, addrOverride, globalToken string, newClient fu
 
 	mgr.StartAutoStartVMs()
 	mgr.StartPoolManager()
+	mgr.StartAutoImageUpdater()
 
 	srv := api.NewServer(mgr, web.Handler())
 	srv.SetToken(tok)

@@ -1,7 +1,10 @@
 package manager
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"os/exec"
 	"sort"
 	"strings"
 	"time"
@@ -9,10 +12,16 @@ import (
 	"omamox/internal/model"
 )
 
-const imageUpdateCacheTTL = 10 * time.Minute
+const (
+	imageUpdateCacheTTL         = 10 * time.Minute
+	defaultAutoImageUpdateEvery = 1 * time.Hour
+	defaultAutoImageUpdateDelay = 30 * time.Second
+)
 
 type cachedCloudManifest struct {
 	fetchedAt time.Time
+	track     string
+	channel   string
 	version   string
 	name      string
 	url       string
@@ -29,10 +38,69 @@ func firstPositiveInt64(vals ...int64) int64 {
 	return 0
 }
 
+// normalizeCloudTrack maps Omarchy's package channels (stable|rc|edge|dev) to
+// the three published cloud image tracks (stable|rc|edge).
+func normalizeCloudTrack(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "edge", "dev":
+		return "edge"
+	case "rc":
+		return "rc"
+	case "stable":
+		return "stable"
+	default:
+		return "stable"
+	}
+}
+
+func detectHostOmarchyChannel() string {
+	if env := strings.TrimSpace(os.Getenv("OMAMOX_CHANNEL")); env != "" {
+		return env
+	}
+	bin, err := exec.LookPath("omarchy-channel-current")
+	if err != nil {
+		return "stable"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin).Output()
+	if err != nil {
+		return "stable"
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) == 0 {
+		return "stable"
+	}
+	return fields[0]
+}
+
+func (m *Manager) hostCloudTrack() string {
+	if m.ops.hostChannel != nil {
+		return normalizeCloudTrack(m.ops.hostChannel())
+	}
+	return normalizeCloudTrack(detectHostOmarchyChannel())
+}
+
+func cloudChannelName(track, arch string) string {
+	if arch == "aarch64" {
+		return "cloud-" + track + "-aarch64"
+	}
+	return "cloud-" + track
+}
+
+func cloudManifestCandidates(track, arch string) []string {
+	candidates := []string{cloudChannelName(track, arch), track}
+	if track != "edge" {
+		candidates = append(candidates, cloudChannelName("edge", arch))
+	}
+	return candidates
+}
+
 func (m *Manager) resolveLatestCloudManifest(refresh bool) (cachedCloudManifest, error) {
+	track := m.hostCloudTrack()
 	if !refresh {
 		m.updateMu.Lock()
-		if m.updateCache != nil && time.Since(m.updateCache.fetchedAt) < imageUpdateCacheTTL {
+		if m.updateCache != nil && m.updateCache.track == track && time.Since(m.updateCache.fetchedAt) < imageUpdateCacheTTL {
 			hit := *m.updateCache
 			m.updateMu.Unlock()
 			return hit, nil
@@ -41,23 +109,36 @@ func (m *Manager) resolveLatestCloudManifest(refresh bool) (cachedCloudManifest,
 	}
 
 	arch := hostArchName()
-	channel := "cloud-edge"
-	if arch == "aarch64" {
-		channel = "cloud-edge-aarch64"
+	candidates := cloudManifestCandidates(track, arch)
+	var mf *omarchyManifest
+	var chosen string
+	var imgURL, imgSHA, imgVer string
+	var imgSize int64
+	var lastErr error
+	for _, cand := range candidates {
+		manifestURL := fmt.Sprintf("%s/%s/latest.json", m.manifestBase(), cand)
+		candMF, cerr := fetchOmarchyManifest(manifestURL)
+		if cerr != nil {
+			lastErr = cerr
+			continue
+		}
+		u, s, v, sz := pickCloudEntry(candMF.Cloud, arch)
+		u = firstNonEmpty(u, candMF.URL)
+		if u == "" || (candMF.Cloud == nil && !strings.HasPrefix(cand, "cloud-")) {
+			continue
+		}
+		mf, chosen = candMF, cand
+		imgURL = u
+		imgSHA = firstNonEmpty(s, candMF.SHA256)
+		imgVer = firstNonEmpty(v, candMF.Version)
+		imgSize = firstPositiveInt64(sz, candMF.Size, candMF.SizeBytes)
+		break
 	}
-	manifestURL := fmt.Sprintf("%s/%s/latest.json", m.manifestBase(), channel)
-	mf, err := fetchOmarchyManifest(manifestURL)
-	if err != nil {
-		return cachedCloudManifest{}, err
-	}
-
-	imgURL, imgSHA, imgVer, imgSize := pickCloudEntry(mf.Cloud, arch)
-	imgURL = firstNonEmpty(imgURL, mf.URL)
-	imgSHA = firstNonEmpty(imgSHA, mf.SHA256)
-	imgVer = firstNonEmpty(imgVer, mf.Version)
-	imgSize = firstPositiveInt64(imgSize, mf.Size, mf.SizeBytes)
-	if imgURL == "" {
-		return cachedCloudManifest{}, fmt.Errorf("%w: Omarchy Cloud image (%s/%s) not found in latest.json", ErrNotFound, channel, arch)
+	if imgURL == "" || mf == nil {
+		if lastErr != nil {
+			return cachedCloudManifest{}, lastErr
+		}
+		return cachedCloudManifest{}, fmt.Errorf("%w: Omarchy Cloud image (%s/%s) not found in latest.json", ErrNotFound, cloudChannelName(track, arch), arch)
 	}
 
 	latestName := "omarchy-cloud"
@@ -67,6 +148,8 @@ func (m *Manager) resolveLatestCloudManifest(refresh bool) (cachedCloudManifest,
 
 	entry := cachedCloudManifest{
 		fetchedAt: time.Now(),
+		track:     track,
+		channel:   chosen,
 		version:   imgVer,
 		name:      latestName,
 		url:       imgURL,
@@ -108,9 +191,9 @@ func currentInstalledCloudImage(imgs []*model.Image, latestName string) (current
 	return cloudImgs[0].Name, false
 }
 
-// CheckImageUpdate fetches the latest Omarchy Cloud manifest (with a 10-minute
-// in-memory cache unless refresh is true) and compares it against installed
-// omarchy-cloud* base images.
+// CheckImageUpdate fetches the latest Omarchy Cloud manifest for the host's
+// active Omarchy channel (with a 10-minute in-memory cache unless refresh is
+// true) and compares it against installed omarchy-cloud* base images.
 func (m *Manager) CheckImageUpdate(refresh bool) (*model.ImageUpdateInfo, error) {
 	latest, err := m.resolveLatestCloudManifest(refresh)
 	if err != nil {
@@ -145,4 +228,68 @@ func (m *Manager) StartImageUpdate() (*model.PullJob, error) {
 		TinyReady:   true,
 		SHA256:      latest.sha256,
 	})
+}
+
+func (m *Manager) hasActivePull() bool {
+	m.pullMu.Lock()
+	defer m.pullMu.Unlock()
+	for _, j := range m.pullJobs {
+		if j != nil && (j.Status == "queued" || j.Status == "downloading" || j.Status == "extracting" || j.Status == "verifying") {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) checkAndAutoUpdateCloudImage() {
+	if m.hasActivePull() {
+		return
+	}
+	current, _ := currentInstalledCloudImage(m.store.ListImages(), "")
+	if current == "" {
+		return
+	}
+	info, err := m.CheckImageUpdate(true)
+	if err != nil || !info.Available {
+		return
+	}
+	_, _ = m.StartImageUpdate()
+}
+
+// StartAutoImageUpdater periodically checks the host's Omarchy Cloud channel
+// and pulls newer base images automatically whenever an omarchy-cloud base
+// image is already installed.
+func (m *Manager) StartAutoImageUpdater() {
+	interval := m.ops.autoUpdateInterval
+	delay := defaultAutoImageUpdateDelay
+	if interval <= 0 {
+		interval = defaultAutoImageUpdateEvery
+	} else if interval < delay {
+		delay = interval
+	}
+
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-m.stopCh:
+			return
+		case <-timer.C:
+			m.checkAndAutoUpdateCloudImage()
+		}
+
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-m.stopCh:
+				return
+			case <-ticker.C:
+				m.checkAndAutoUpdateCloudImage()
+			}
+		}
+	}()
 }

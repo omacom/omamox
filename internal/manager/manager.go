@@ -98,6 +98,8 @@ type backendOps struct {
 	spawnGliff             func(bin string, args []string) error
 	ensureSSHInclude       func(sshConfigPath string) error
 	hostSSHKey             func() string
+	hostChannel            func() string
+	autoUpdateInterval     time.Duration
 }
 
 func defaultBackendOps() backendOps {
@@ -143,6 +145,7 @@ func defaultBackendOps() backendOps {
 		spawnGliff:             spawnGliffDetached,
 		ensureSSHInclude:       sshkeys.EnsureUserSSHInclude,
 		hostSSHKey:             config.DefaultSSHPublicKey,
+		hostChannel:            detectHostOmarchyChannel,
 	}
 }
 
