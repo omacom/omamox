@@ -146,17 +146,20 @@ func cloudImageTrack(img *model.Image) string {
 	case strings.HasPrefix(desc, "omarchy edge "):
 		return "edge"
 	}
-	if strings.HasSuffix(name, "-rc") || strings.Contains(name, "rc") {
-		return "rc"
-	}
-	if strings.HasSuffix(name, "-edge") {
+	ver := strings.TrimPrefix(name, "omarchy-cloud-")
+	if ver == name {
 		return "edge"
 	}
-	ver := strings.TrimPrefix(name, "omarchy-cloud-")
+	if ver == "rc" || strings.HasSuffix(ver, "-rc") || strings.Contains(ver, "rc") {
+		return "rc"
+	}
+	if ver == "edge" || strings.HasSuffix(ver, "-edge") {
+		return "edge"
+	}
 	if len(ver) >= 10 && ver[4] == '.' && ver[7] == '.' {
 		return "edge"
 	}
-	if ver != name && len(ver) > 0 && ver[0] >= '0' && ver[0] <= '9' {
+	if len(ver) > 0 && ver[0] >= '0' && ver[0] <= '9' {
 		return "stable"
 	}
 	return "edge"

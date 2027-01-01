@@ -1097,9 +1097,13 @@ QString cloudTrackForImage(const QVariantMap& img) {
     if (desc.startsWith(QLatin1String("omarchy rc "))) return QStringLiteral("rc");
     if (desc.startsWith(QLatin1String("omarchy stable "))) return QStringLiteral("stable");
     if (desc.startsWith(QLatin1String("omarchy edge "))) return QStringLiteral("edge");
-    if (name.endsWith(QLatin1String("-rc")) || name.contains(QLatin1String("rc"))) return QStringLiteral("rc");
-    if (name.endsWith(QLatin1String("-edge"))) return QStringLiteral("edge");
-    const QString ver = name.mid(QStringLiteral("omarchy-cloud-").size());
+    const QString prefix = QStringLiteral("omarchy-cloud-");
+    if (!name.startsWith(prefix)) return QStringLiteral("edge");
+    const QString ver = name.mid(prefix.size());
+    if (ver == QLatin1String("rc") || ver.endsWith(QLatin1String("-rc")) || ver.contains(QLatin1String("rc"))) {
+        return QStringLiteral("rc");
+    }
+    if (ver == QLatin1String("edge") || ver.endsWith(QLatin1String("-edge"))) return QStringLiteral("edge");
     if (ver.size() >= 10 && ver.at(4) == QLatin1Char('.') && ver.at(7) == QLatin1Char('.')) return QStringLiteral("edge");
     if (!ver.isEmpty() && ver.at(0).isDigit()) return QStringLiteral("stable");
     return QStringLiteral("edge");

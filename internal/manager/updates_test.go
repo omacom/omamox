@@ -203,3 +203,24 @@ func TestCloudUpdatesFollowHostChannelAndAutoPull(t *testing.T) {
 		t.Fatalf("unexpected update info after switching to stable: %+v err=%v", info, err)
 	}
 }
+
+func TestCloudImageTrackClassification(t *testing.T) {
+	cases := []struct {
+		name string
+		desc string
+		want string
+	}{
+		{"omarchy-cloud-2027.01.01.565", "Omarchy Cloud 2027.01.01.565 (x86_64)", "edge"},
+		{"omarchy-cloud-2027.01.01.566-rc", "Omarchy RC 2027.01.01.566-rc (x86_64)", "rc"},
+		{"omarchy-cloud-4.6.3", "Omarchy Cloud 4.6.3 (x86_64)", "stable"},
+		{"omarchy-cloud-4.6.4rc1", "", "rc"},
+		{"omarchy-cloud-edge", "", "edge"},
+		{"custom-ubuntu", "Ubuntu 24.04", ""},
+	}
+	for _, tc := range cases {
+		got := cloudImageTrack(&model.Image{Name: tc.name, Kind: model.ImageKindBase, Description: tc.desc})
+		if got != tc.want {
+			t.Fatalf("cloudImageTrack(%q, %q) = %q, want %q", tc.name, tc.desc, got, tc.want)
+		}
+	}
+}

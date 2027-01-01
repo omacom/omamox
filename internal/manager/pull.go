@@ -209,7 +209,12 @@ func (m *Manager) resolvePullShortcutForArch(spec pullSpec, arch string) (pullSp
 			spec.TinyReady = true
 			return spec, nil
 		}
-		candidates := cloudManifestCandidates(channel, arch)
+		var candidates []string
+		if explicitChannel {
+			candidates = []string{cloudChannelName(channel, arch), channel}
+		} else {
+			candidates = cloudManifestCandidates(channel, arch)
+		}
 		var mf *omarchyManifest
 		var imgURL, imgSHA, imgVer string
 		var lastErr error
