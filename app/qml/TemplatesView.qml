@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
 OmPage {
@@ -8,6 +9,35 @@ OmPage {
 
     readonly property var mergedImages: (App.baseTemplates || []).concat(App.installerIsos || [])
     readonly property bool hasUpdate: !App.pullActive && App.imageUpdate.available === true
+    readonly property string activeChannel: String(App.imageUpdate.channel || App.defaults.cloud_channel || "").toLowerCase()
+
+    function imageTrack(img) {
+        return (img && img.cloud_track) ? String(img.cloud_track) : ""
+    }
+
+    function hasChannel(track) {
+        var list = App.baseTemplates || []
+        for (var i = 0; i < list.length; ++i) {
+            if (imageTrack(list[i]) === track) return true
+        }
+        return false
+    }
+
+    function displayTitle(img) {
+        var track = imageTrack(img)
+        if (track === "stable") return "Omarchy Stable"
+        if (track === "rc") return "Omarchy RC"
+        if (track === "edge") return "Omarchy Edge"
+        return img.name || ""
+    }
+
+    function imageVersion(img) {
+        var name = String(img.name || "")
+        if (name.toLowerCase().startsWith("omarchy-cloud-")) {
+            return name.slice("omarchy-cloud-".length)
+        }
+        return ""
+    }
 
     RowLayout {
         Layout.fillWidth: true
@@ -37,10 +67,38 @@ OmPage {
         }
 
         OmButton {
-            visible: App.baseTemplates.length === 0 && !App.pullActive
+            visible: !(root.hasChannel("stable") && root.hasChannel("rc") && root.hasChannel("edge"))
+            enabled: App.connected && !App.pullActive
             text: "Pull Omarchy Cloud"
-            variant: "primary"
-            onClicked: App.pullImage("omarchy-cloud")
+            variant: App.baseTemplates.length === 0 ? "primary" : "secondary"
+            down: pressed || pullMenu.visible
+            onClicked: pullMenu.visible ? pullMenu.close() : pullMenu.open()
+
+            OmMenu {
+                id: pullMenu
+                x: parent.width - width
+                y: parent.height + 6
+                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+
+                OmMenuItem {
+                    text: "Stable"
+                    shortcut: root.hasChannel("stable") ? "✓" : ""
+                    enabled: !root.hasChannel("stable")
+                    onTriggered: App.pullImage("omarchy-cloud-stable")
+                }
+                OmMenuItem {
+                    text: "RC"
+                    shortcut: root.hasChannel("rc") ? "✓" : ""
+                    enabled: !root.hasChannel("rc")
+                    onTriggered: App.pullImage("omarchy-cloud-rc")
+                }
+                OmMenuItem {
+                    text: "Edge"
+                    shortcut: root.hasChannel("edge") ? "✓" : ""
+                    enabled: !root.hasChannel("edge")
+                    onTriggered: App.pullImage("omarchy-cloud-edge")
+                }
+            }
         }
     }
 
@@ -128,20 +186,31 @@ OmPage {
     Repeater {
         model: root.mergedImages
         delegate: OmListRow {
+            required property int index
             required property var modelData
             readonly property bool isWarm: modelData.name === App.pool.image && (App.pool.target || 0) > 0
             readonly property bool isIso: modelData.kind === "iso"
+            readonly property string track: root.imageTrack(modelData)
+            readonly property bool isDefault: !isIso && index === 0 && track.length > 0 && (root.activeChannel.length === 0 || track === root.activeChannel)
 
-            title: modelData.name || ""
-            monoTitle: true
+            title: root.displayTitle(modelData)
+            monoTitle: track.length === 0
             tag: isWarm ? "Warm" : (isIso ? "ISO" : "")
             tagTone: isWarm ? Theme.green : Theme.muted
             detail: {
-                var parts = [App.formatBytes(modelData.size_bytes || 0)]
-                if (modelData.virtual_size && modelData.virtual_size !== modelData.size_bytes) {
-                    parts.push(App.formatBytes(modelData.virtual_size) + " disk")
+                var parts = []
+                if (track.length > 0) {
+                    var ver = root.imageVersion(modelData)
+                    if (ver.length > 0) parts.push(ver)
+                    if (isDefault) parts.push("default")
+                    parts.push(App.formatBytes(modelData.size_bytes || 0))
+                } else {
+                    parts.push(App.formatBytes(modelData.size_bytes || 0))
+                    if (modelData.virtual_size && modelData.virtual_size !== modelData.size_bytes) {
+                        parts.push(App.formatBytes(modelData.virtual_size) + " disk")
+                    }
+                    if (modelData.description) parts.push(modelData.description)
                 }
-                if (modelData.description) parts.push(modelData.description)
                 return parts.join(" · ")
             }
 

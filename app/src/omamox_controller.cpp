@@ -977,8 +977,12 @@ void OmamoxController::fetchImageUpdate(quint64 gen, bool refresh) {
         }
         const QVariantMap next = resp.json.object().toVariantMap();
         if (next != m_imageUpdate) {
+            const QString prevChannel = m_imageUpdate.value(QStringLiteral("channel")).toString();
             m_imageUpdate = next;
             emit imageUpdateChanged();
+            if (prevChannel != m_imageUpdate.value(QStringLiteral("channel")).toString()) {
+                emit imagesChanged();
+            }
         }
     });
 }
@@ -1084,14 +1088,46 @@ QVariantMap OmamoxController::selectedVm() const {
     return m_selectedVmName.isEmpty() ? QVariantMap{} : findVmByName(m_selectedVmName);
 }
 
+namespace {
+
+QString cloudTrackForImage(const QVariantMap& img) {
+    const QString name = img.value(QStringLiteral("name")).toString().trimmed().toLower();
+    if (!name.startsWith(QLatin1String("omarchy-cloud"))) return {};
+    const QString desc = img.value(QStringLiteral("description")).toString().trimmed().toLower();
+    if (desc.startsWith(QLatin1String("omarchy rc "))) return QStringLiteral("rc");
+    if (desc.startsWith(QLatin1String("omarchy stable "))) return QStringLiteral("stable");
+    if (desc.startsWith(QLatin1String("omarchy edge "))) return QStringLiteral("edge");
+    if (name.endsWith(QLatin1String("-rc")) || name.contains(QLatin1String("rc"))) return QStringLiteral("rc");
+    if (name.endsWith(QLatin1String("-edge"))) return QStringLiteral("edge");
+    const QString ver = name.mid(QStringLiteral("omarchy-cloud-").size());
+    if (ver.size() >= 10 && ver.at(4) == QLatin1Char('.') && ver.at(7) == QLatin1Char('.')) return QStringLiteral("edge");
+    if (!ver.isEmpty() && ver.at(0).isDigit()) return QStringLiteral("stable");
+    return QStringLiteral("edge");
+}
+
+} // namespace
+
 QVariantList OmamoxController::baseTemplates() const {
     QVariantList out;
+    const QString activeTrack = m_imageUpdate.value(QStringLiteral("channel")).toString().trimmed().toLower();
     for (const QVariant& item : m_images) {
-        const QVariantMap img = item.toMap();
+        QVariantMap img = item.toMap();
         if (img.value(QStringLiteral("kind")).toString() != QLatin1String("iso")) {
+            img.insert(QStringLiteral("cloud_track"), cloudTrackForImage(img));
             out.append(img);
         }
     }
+    const auto rankOf = [&](const QVariantMap& img) {
+        const QString track = img.value(QStringLiteral("cloud_track")).toString();
+        if (!activeTrack.isEmpty() && track == activeTrack) return 0;
+        if (track == QLatin1String("stable")) return 1;
+        if (track == QLatin1String("rc")) return 2;
+        if (track == QLatin1String("edge")) return 3;
+        return 4;
+    };
+    std::stable_sort(out.begin(), out.end(), [&](const QVariant& a, const QVariant& b) {
+        return rankOf(a.toMap()) < rankOf(b.toMap());
+    });
     return out;
 }
 
@@ -1575,6 +1611,9 @@ void OmamoxController::saveDefaults(const QVariantMap& newDefaults) {
     if (newDefaults.contains(QStringLiteral("default_auto_start"))) {
         body.insert(QStringLiteral("default_auto_start"), newDefaults.value(QStringLiteral("default_auto_start")).toBool());
     }
+    if (newDefaults.contains(QStringLiteral("cloud_channel"))) {
+        body.insert(QStringLiteral("cloud_channel"), newDefaults.value(QStringLiteral("cloud_channel")).toString());
+    }
     for (const QString& key : {
              QStringLiteral("default_vcpus"),
              QStringLiteral("default_memory_mb"),
@@ -1602,6 +1641,10 @@ void OmamoxController::saveDefaults(const QVariantMap& newDefaults) {
         m_defaults = resp.json.object().toVariantMap();
         m_defaultsSupported = true;
         emit defaultsChanged();
+        emit imagesChanged();
+        fetchImageUpdate(gen, true);
+        fetchImages(gen);
+        fetchPool(gen);
         showToast(QStringLiteral("Saved hypervisor defaults"));
     });
 }

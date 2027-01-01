@@ -38,6 +38,28 @@ func firstPositiveInt64(vals ...int64) int64 {
 	return 0
 }
 
+func validateCloudChannelSetting(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return "", nil
+	case "stable", "rc", "edge":
+		return strings.ToLower(strings.TrimSpace(raw)), nil
+	default:
+		return "", fmt.Errorf("cloud_channel must be \"\", \"stable\", \"rc\", or \"edge\" (got %q)", raw)
+	}
+}
+
+func cloudTrackLabel(track string) string {
+	switch normalizeCloudTrack(track) {
+	case "rc":
+		return "RC"
+	case "edge":
+		return "Edge"
+	default:
+		return "Stable"
+	}
+}
+
 // normalizeCloudTrack maps Omarchy's package channels (stable|rc|edge|dev) to
 // the three published cloud image tracks (stable|rc|edge).
 func normalizeCloudTrack(raw string) string {
@@ -74,11 +96,21 @@ func detectHostOmarchyChannel() string {
 	return fields[0]
 }
 
-func (m *Manager) hostCloudTrack() string {
+func (m *Manager) detectedHostCloudTrack() string {
 	if m.ops.hostChannel != nil {
 		return normalizeCloudTrack(m.ops.hostChannel())
 	}
 	return normalizeCloudTrack(detectHostOmarchyChannel())
+}
+
+func (m *Manager) hostCloudTrack() string {
+	if env := strings.TrimSpace(os.Getenv("OMAMOX_CHANNEL")); env != "" {
+		return normalizeCloudTrack(env)
+	}
+	if configured := strings.TrimSpace(m.GetDefaults().CloudChannel); configured != "" {
+		return normalizeCloudTrack(configured)
+	}
+	return m.detectedHostCloudTrack()
 }
 
 func cloudChannelName(track, arch string) string {
@@ -94,6 +126,40 @@ func cloudManifestCandidates(track, arch string) []string {
 		candidates = append(candidates, cloudChannelName("edge", arch))
 	}
 	return candidates
+}
+
+// cloudImageTrack identifies which Omarchy Cloud channel a base image belongs to.
+func cloudImageTrack(img *model.Image) string {
+	if img == nil || img.Kind != model.ImageKindBase {
+		return ""
+	}
+	name := strings.ToLower(strings.TrimSpace(img.Name))
+	if !strings.HasPrefix(name, "omarchy-cloud") {
+		return ""
+	}
+	desc := strings.ToLower(strings.TrimSpace(img.Description))
+	switch {
+	case strings.HasPrefix(desc, "omarchy rc "):
+		return "rc"
+	case strings.HasPrefix(desc, "omarchy stable "):
+		return "stable"
+	case strings.HasPrefix(desc, "omarchy edge "):
+		return "edge"
+	}
+	if strings.HasSuffix(name, "-rc") || strings.Contains(name, "rc") {
+		return "rc"
+	}
+	if strings.HasSuffix(name, "-edge") {
+		return "edge"
+	}
+	ver := strings.TrimPrefix(name, "omarchy-cloud-")
+	if len(ver) >= 10 && ver[4] == '.' && ver[7] == '.' {
+		return "edge"
+	}
+	if ver != name && len(ver) > 0 && ver[0] >= '0' && ver[0] <= '9' {
+		return "stable"
+	}
+	return "edge"
 }
 
 func (m *Manager) resolveLatestCloudManifest(refresh bool) (cachedCloudManifest, error) {
@@ -166,6 +232,10 @@ func (m *Manager) resolveLatestCloudManifest(refresh bool) (cachedCloudManifest,
 }
 
 func currentInstalledCloudImage(imgs []*model.Image, latestName string) (currentName string, hasLatest bool) {
+	return currentInstalledCloudImageForTrack(imgs, "", latestName)
+}
+
+func currentInstalledCloudImageForTrack(imgs []*model.Image, track, latestName string) (currentName string, hasLatest bool) {
 	var cloudImgs []*model.Image
 	for _, img := range imgs {
 		if img == nil || img.Kind != model.ImageKindBase {
@@ -176,6 +246,9 @@ func currentInstalledCloudImage(imgs []*model.Image, latestName string) (current
 		}
 		if latestName != "" && img.Name == latestName {
 			return img.Name, true
+		}
+		if track != "" && cloudImageTrack(img) != track {
+			continue
 		}
 		cloudImgs = append(cloudImgs, img)
 	}
@@ -200,8 +273,13 @@ func (m *Manager) CheckImageUpdate(refresh bool) (*model.ImageUpdateInfo, error)
 		return nil, err
 	}
 
-	currentName, hasLatest := currentInstalledCloudImage(m.store.ListImages(), latest.name)
-	available := currentName != "" && !hasLatest && latest.name != ""
+	imgs := m.store.ListImages()
+	currentName, hasLatest := currentInstalledCloudImageForTrack(imgs, latest.track, latest.name)
+	anyCloud, _ := currentInstalledCloudImage(imgs, "")
+	if currentName == "" {
+		currentName = anyCloud
+	}
+	available := anyCloud != "" && !hasLatest && latest.name != ""
 
 	return &model.ImageUpdateInfo{
 		Available:     available,
@@ -210,6 +288,8 @@ func (m *Manager) CheckImageUpdate(refresh bool) (*model.ImageUpdateInfo, error)
 		LatestName:    latest.name,
 		SizeBytes:     latest.sizeBytes,
 		URL:           latest.url,
+		Channel:       latest.track,
+		HostChannel:   m.detectedHostCloudTrack(),
 	}, nil
 }
 
@@ -224,10 +304,57 @@ func (m *Manager) StartImageUpdate() (*model.PullJob, error) {
 		URL:         latest.url,
 		Name:        latest.name,
 		Kind:        model.ImageKindBase,
-		Description: strings.TrimSpace(fmt.Sprintf("Omarchy Cloud %s (%s)", latest.version, arch)),
+		Description: strings.TrimSpace(fmt.Sprintf("Omarchy %s %s (%s)", cloudTrackLabel(latest.track), latest.version, arch)),
 		TinyReady:   true,
 		SHA256:      latest.sha256,
 	})
+}
+
+func (m *Manager) onCloudChannelChanged() {
+	m.updateMu.Lock()
+	m.updateCache = nil
+	m.updateMu.Unlock()
+
+	track := m.hostCloudTrack()
+	imgs := m.store.ListImages()
+	installedForTrack, _ := currentInstalledCloudImageForTrack(imgs, track, "")
+	if installedForTrack != "" {
+		m.repointPoolToCloudImage(installedForTrack)
+		return
+	}
+	if m.hasActivePull() {
+		return
+	}
+	// Pull the newly chosen channel immediately in the background when missing.
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		select {
+		case <-m.stopCh:
+			return
+		default:
+		}
+		_, _ = m.StartImageUpdate()
+	}()
+}
+
+// repointPoolToCloudImage keeps Warm Standby aligned with the active channel's
+// cloud image when Warm Standby is enabled and using an omarchy-cloud* image.
+func (m *Manager) repointPoolToCloudImage(imageName string) {
+	if imageName == "" {
+		return
+	}
+	m.poolMu.Lock()
+	cfg := m.poolCfg
+	if cfg.Target <= 0 || cfg.Image == imageName || (!strings.HasPrefix(strings.ToLower(cfg.Image), "omarchy-cloud") && cfg.Image != defaultPoolImage) {
+		m.poolMu.Unlock()
+		return
+	}
+	cfg.Image = imageName
+	_ = m.savePoolConfigLocked(cfg)
+	m.poolCfg = cfg
+	m.poolMu.Unlock()
+	m.wakePool()
 }
 
 func (m *Manager) hasActivePull() bool {

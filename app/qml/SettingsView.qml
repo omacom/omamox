@@ -10,8 +10,17 @@ OmPage {
     property bool defaultsDirty: false
     property bool syncingDefaults: false
     property bool savedVisible: false
+    property string selectedChannel: ""
     property string lastHostId: App.activeHostId
     readonly property int poolTarget: App.pool.target || 0
+
+    function channelLabel(ch) {
+        var c = String(ch || "").toLowerCase()
+        if (c === "stable") return "Stable"
+        if (c === "rc") return "RC"
+        if (c === "edge" || c === "dev") return "Edge"
+        return ""
+    }
 
     function intOrZero(text) {
         var n = parseInt(String(text || "").trim(), 10)
@@ -39,6 +48,7 @@ OmPage {
 
     function syncDefaultsFromApp() {
         syncingDefaults = true
+        selectedChannel = App.defaults.cloud_channel || ""
         isoSwitch.checked = App.defaults.isolate_network === true
         autoStartSwitch.checked = App.defaults.default_auto_start === true
         defaultVcpusField.text = (App.defaults.default_vcpus || 0) > 0 ? String(App.defaults.default_vcpus) : ""
@@ -72,7 +82,8 @@ OmPage {
             host_disk_reserve_gb: App.defaults.host_disk_reserve_gb || 0,
             max_vms: App.defaults.max_vms || 0,
             snapshot_keep: 0,
-            default_cloud_init: defaultCloudInitArea.text
+            default_cloud_init: defaultCloudInitArea.text,
+            cloud_channel: root.selectedChannel
         })
         savedVisible = true
         savedFadeTimer.restart()
@@ -251,6 +262,47 @@ OmPage {
     OmSectionHeader {
         Layout.topMargin: 40
         title: "On " + (App.activeHost.name || "Local")
+
+        Text {
+            text: "Saved"
+            font.family: Theme.uiFont
+            font.pixelSize: 11
+            color: Theme.muted
+            opacity: root.savedVisible ? 1.0 : 0.0
+
+            Behavior on opacity { NumberAnimation { duration: 180 } }
+        }
+    }
+
+    SettingRow {
+        visible: App.defaultsSupported
+        label: "Omarchy channel"
+        subtitle: {
+            if (App.pullActive) {
+                return "Pulling " + (App.pullName || "image") + "… " + Math.round(App.pullPercent) + "%"
+            }
+            if (root.selectedChannel === "") {
+                var effective = root.channelLabel(App.imageUpdate.channel || App.imageUpdate.host_channel)
+                return effective.length > 0 ? ("Follows this host · currently " + effective) : "Follows this host"
+            }
+            return "Base image updates hourly from " + root.channelLabel(root.selectedChannel)
+        }
+
+        OmSegmentedControl {
+            id: channelControl
+            enabled: App.connected && App.defaultsSupported
+            model: [
+                { value: "", label: "Auto" },
+                { value: "stable", label: "Stable" },
+                { value: "rc", label: "RC" },
+                { value: "edge", label: "Edge" }
+            ]
+            value: root.selectedChannel
+            onActivated: function(val) {
+                root.selectedChannel = val
+                root.saveNow()
+            }
+        }
     }
 
     SettingRow {
@@ -306,16 +358,6 @@ OmPage {
                 font.pixelSize: 12
                 font.weight: Font.DemiBold
                 color: Theme.muted
-            }
-
-            Text {
-                text: "Saved"
-                font.family: Theme.uiFont
-                font.pixelSize: 11
-                color: Theme.muted
-                opacity: root.savedVisible ? 1.0 : 0.0
-
-                Behavior on opacity { NumberAnimation { duration: 180 } }
             }
 
             Item { Layout.fillWidth: true }

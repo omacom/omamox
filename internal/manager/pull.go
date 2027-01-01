@@ -247,7 +247,7 @@ func (m *Manager) resolvePullShortcutForArch(spec pullSpec, arch string) (pullSp
 		if spec.Kind == "" {
 			spec.Kind = model.ImageKindBase
 		}
-		spec.Desc = firstNonEmpty(spec.Desc, strings.TrimSpace(fmt.Sprintf("Omarchy Cloud %s (%s)", imgVer, arch)))
+		spec.Desc = firstNonEmpty(spec.Desc, strings.TrimSpace(fmt.Sprintf("Omarchy %s %s (%s)", cloudTrackLabel(channel), imgVer, arch)))
 		spec.SHA256 = firstNonEmpty(spec.SHA256, imgSHA)
 		spec.TinyReady = true
 		return spec, nil
@@ -879,7 +879,11 @@ func (m *Manager) runImagePull(
 	m.emit("image.updated", "", img)
 	m.emit("image.pull", "", snap)
 	if img.Kind == model.ImageKindBase {
-		m.wakePool()
+		if cloudImageTrack(img) == m.hostCloudTrack() {
+			m.repointPoolToCloudImage(img.Name)
+		} else {
+			m.wakePool()
+		}
 	}
 }
 

@@ -206,6 +206,7 @@ type HostDefaults struct {
 	MaxVMs                int    `json:"max_vms,omitempty"`
 	SnapshotKeep          int    `json:"snapshot_keep,omitempty"`
 	DefaultCloudInit      string `json:"default_cloud_init,omitempty"`
+	CloudChannel          string `json:"cloud_channel,omitempty"`
 }
 
 // UpdateHostDefaultsRequest updates host-wide default VM settings.
@@ -223,6 +224,7 @@ type UpdateHostDefaultsRequest struct {
 	MaxVMs                *int    `json:"max_vms,omitempty"`
 	SnapshotKeep          *int    `json:"snapshot_keep,omitempty"`
 	DefaultCloudInit      *string `json:"default_cloud_init,omitempty"`
+	CloudChannel          *string `json:"cloud_channel,omitempty"`
 }
 
 // HostInfo reports hypervisor host capabilities and live resource metrics.
@@ -463,6 +465,8 @@ type ImageUpdateInfo struct {
 	LatestName    string `json:"latest_name"`
 	SizeBytes     int64  `json:"size_bytes"`
 	URL           string `json:"url"`
+	Channel       string `json:"channel,omitempty"`
+	HostChannel   string `json:"host_channel,omitempty"`
 }
 
 // ExecRequest asks qemu-guest-agent to execute a command inside a running VM.

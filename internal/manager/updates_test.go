@@ -175,9 +175,31 @@ func TestCloudUpdatesFollowHostChannelAndAutoPull(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		if img, err := m.store.GetImage("omarchy-cloud-2027.01.02.11"); err == nil && img != nil {
-			return
+			break
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	t.Fatalf("expected StartAutoImageUpdater to pull omarchy-cloud-2027.01.02.11")
+	if img, err := m.store.GetImage("omarchy-cloud-2027.01.02.11"); err != nil || img == nil {
+		t.Fatalf("expected StartAutoImageUpdater to pull omarchy-cloud-2027.01.02.11")
+	}
+
+	// Explicit CloudChannel setting in HostDefaults overrides host auto-detection and pulls the new channel immediately.
+	stableCh := "stable"
+	if _, err := m.SetDefaults(model.UpdateHostDefaultsRequest{CloudChannel: &stableCh}); err != nil {
+		t.Fatalf("SetDefaults CloudChannel=stable: %v", err)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if img, err := m.store.GetImage("omarchy-cloud-4.6.3"); err == nil && img != nil {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if img, err := m.store.GetImage("omarchy-cloud-4.6.3"); err != nil || img == nil {
+		t.Fatalf("expected switching CloudChannel to stable to pull omarchy-cloud-4.6.3")
+	}
+	info, err = m.CheckImageUpdate(false)
+	if err != nil || info.Channel != "stable" || info.HostChannel != "edge" || info.Available {
+		t.Fatalf("unexpected update info after switching to stable: %+v err=%v", info, err)
+	}
 }

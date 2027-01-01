@@ -497,6 +497,13 @@ func (m *Manager) loadHostDefaults() (model.HostDefaults, error) {
 		}
 		cfg.DefaultCloudInit = norm
 	}
+	if cfg.CloudChannel != "" {
+		normCh, err := validateCloudChannelSetting(cfg.CloudChannel)
+		if err != nil {
+			return model.HostDefaults{}, fmt.Errorf("invalid cloud_channel in %s: %w", path, err)
+		}
+		cfg.CloudChannel = normCh
+	}
 	return cfg, nil
 }
 
@@ -540,8 +547,18 @@ func (m *Manager) SetDefaults(req model.UpdateHostDefaultsRequest) (model.HostDe
 		return model.HostDefaults{}, fmt.Errorf("%w: snapshot_keep must be >= 0", ErrInvalid)
 	}
 
+	var normalizedChannel string
+	if req.CloudChannel != nil {
+		normCh, err := validateCloudChannelSetting(*req.CloudChannel)
+		if err != nil {
+			return model.HostDefaults{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		normalizedChannel = normCh
+	}
+
 	m.defaultsMu.Lock()
 	next := m.hostDefaults
+	prevChannel := m.hostDefaults.CloudChannel
 	if req.IsolateNetwork != nil {
 		next.IsolateNetwork = *req.IsolateNetwork
 	}
@@ -581,6 +598,10 @@ func (m *Manager) SetDefaults(req model.UpdateHostDefaultsRequest) (model.HostDe
 	if req.DefaultCloudInit != nil {
 		next.DefaultCloudInit = normalizedCI
 	}
+	if req.CloudChannel != nil {
+		next.CloudChannel = normalizedChannel
+	}
+	channelChanged := next.CloudChannel != prevChannel
 	raw, err := json.MarshalIndent(next, "", "  ")
 	if err != nil {
 		m.defaultsMu.Unlock()
@@ -595,6 +616,9 @@ func (m *Manager) SetDefaults(req model.UpdateHostDefaultsRequest) (model.HostDe
 	m.defaultsMu.Unlock()
 
 	m.emit("defaults.updated", "", next)
+	if channelChanged {
+		m.onCloudChannelChanged()
+	}
 	return next, nil
 }
 
