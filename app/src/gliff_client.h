@@ -1,7 +1,6 @@
 #pragma once
 
 #include <QByteArray>
-#include <QHash>
 #include <QImage>
 #include <QObject>
 #include <QPoint>
@@ -30,6 +29,7 @@ public:
     void stop();
     bool isConnected() const { return m_connected; }
     bool isActive() const { return m_proc != nullptr; }
+    bool isHeadless() const { return m_headless; }
 
     void sendResize(int width, int height, float scale);
     void sendKey(uint32_t evdevKeycode, bool pressed);
@@ -45,7 +45,7 @@ public:
 signals:
     void connected(const QString& info);
     void frameReady(const QImage& image);
-    void cursorChanged(const QImage& shape, const QPoint& hotspot, double x, double y, bool visible);
+    void cursorChanged(const QImage& shape, const QPoint& hotspot);
     void failed(const QString& reason);
 
 private:
@@ -55,7 +55,6 @@ private:
     void handleStreamConfig(const class QCborArray& fields);
     void handleVideoFrame(const class QCborArray& fields, const QByteArray& payload);
     void handleCursorShape(const class QCborArray& fields, const QByteArray& payload);
-    void handleCursorPos(const class QCborArray& fields);
 
     bool initH264Decoder(const QByteArray& extradata);
     void destroyDecoder();
@@ -71,6 +70,7 @@ private:
     QTimer m_connectTimer;
     QByteArray m_readBuf;
     bool m_connected = false;
+    bool m_headless = false;
     bool m_stopping = false;
     bool m_gotFirstFrame = false;
 
@@ -94,16 +94,6 @@ private:
     int m_swsSrcW = 0;
     int m_swsSrcH = 0;
     int m_swsSrcFmt = -1;
-
-    struct CursorInfo {
-        QImage image;
-        QPoint hotspot;
-    };
-    QHash<uint32_t, CursorInfo> m_cursors;
-    uint32_t m_cursorShapeId = 0;
-    double m_cursorX = 0.0;
-    double m_cursorY = 0.0;
-    bool m_cursorVisible = false;
 };
 
 } // namespace omamox

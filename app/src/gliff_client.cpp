@@ -23,6 +23,22 @@ constexpr uint32_t kMaxBodyLen = 1u << 20;
 constexpr uint32_t kMaxPayloadLen = 128u << 20;
 constexpr uint16_t kProtocolVersion = 1;
 
+// Rejects empty, fully transparent, or uniform flat-color cursor buffers (such as
+// the solid-black square Hyprland sends when it has no cursor image to share).
+bool hasVisibleCursorShape(const uchar* argb, qsizetype len) {
+    if (len < 4) return false;
+    const uchar* first = argb;
+    bool opaque = first[3] != 0;
+    bool uniform = true;
+    for (qsizetype i = 4; i + 4 <= len; i += 4) {
+        const uchar* px = argb + i;
+        if (px[3] != 0) opaque = true;
+        if (uniform && std::memcmp(px, first, 4) != 0) uniform = false;
+        if (opaque && !uniform) return true;
+    }
+    return false;
+}
+
 } // namespace
 
 GliffClient::GliffClient(QObject* parent) : QObject(parent) {
@@ -53,12 +69,11 @@ void GliffClient::start(const QString& program, const QStringList& args, int wid
     m_reqScale = std::max(1.0f, scale);
     m_readBuf.clear();
     m_connected = false;
+    m_headless = false;
     m_stopping = false;
     m_gotFirstFrame = false;
     m_reportedWidth = 0;
     m_reportedHeight = 0;
-    m_cursors.clear();
-    m_cursorVisible = false;
     m_outputName.clear();
     m_pendingExtradata.clear();
 
@@ -349,6 +364,9 @@ void GliffClient::handleMessage(const QByteArray& cborBody, const QByteArray& pa
         m_connected = true;
         if (fields.size() >= 2 && fields.at(1).isArray()) {
             const QCborArray sess = fields.at(1).toArray();
+            if (sess.size() >= 1) {
+                m_headless = sess.at(0).toBool(false);
+            }
             if (sess.size() >= 2) {
                 m_outputName = sess.at(1).toString();
             }
@@ -364,9 +382,6 @@ void GliffClient::handleMessage(const QByteArray& cborBody, const QByteArray& pa
         break;
     case 3: // CursorShape
         handleCursorShape(fields, payload);
-        break;
-    case 4: // CursorPos
-        handleCursorPos(fields);
         break;
     case 9: { // Error { code, message, version }
         const QString msg = fields.size() >= 2 ? fields.at(1).toString() : QStringLiteral("Screen stream error");
@@ -546,36 +561,26 @@ void GliffClient::handleVideoFrame(const QCborArray& fields, const QByteArray& p
 
 void GliffClient::handleCursorShape(const QCborArray& fields, const QByteArray& payload) {
     if (fields.size() < 6) return;
-    const uint32_t id = static_cast<uint32_t>(fields.at(0).toInteger(0));
     const int w = static_cast<int>(fields.at(1).toInteger(0));
     const int h = static_cast<int>(fields.at(2).toInteger(0));
     const int hotX = static_cast<int>(fields.at(3).toInteger(0));
     const int hotY = static_cast<int>(fields.at(4).toInteger(0));
     const uint32_t argbLen = static_cast<uint32_t>(fields.at(5).toInteger(0));
 
-    if (w <= 0 || h <= 0 || w > 256 || h > 256 || static_cast<qsizetype>(argbLen) > payload.size() || argbLen < static_cast<uint32_t>(w * h * 4)) {
+    const qsizetype needed = static_cast<qsizetype>(w) * static_cast<qsizetype>(h) * 4;
+    const bool validBounds = w > 0 && h > 0 && w <= 1024 && h <= 1024
+        && hotX >= 0 && hotX < w && hotY >= 0 && hotY < h
+        && static_cast<qsizetype>(argbLen) <= payload.size()
+        && static_cast<qsizetype>(argbLen) >= needed;
+
+    const auto* raw = reinterpret_cast<const uchar*>(payload.constData());
+    if (!validBounds || !hasVisibleCursorShape(raw, needed)) {
+        emit cursorChanged(QImage(), QPoint());
         return;
     }
-    QImage shape(reinterpret_cast<const uchar*>(payload.constData()), w, h, w * 4, QImage::Format_ARGB32_Premultiplied);
-    m_cursors.insert(id, CursorInfo{shape.copy(), QPoint(hotX, hotY)});
-    if (id == m_cursorShapeId && m_cursorVisible) {
-        const auto& c = m_cursors[id];
-        emit cursorChanged(c.image, c.hotspot, m_cursorX, m_cursorY, true);
-    }
-}
 
-void GliffClient::handleCursorPos(const QCborArray& fields) {
-    if (fields.size() < 4) return;
-    m_cursorX = fields.at(0).toDouble(0.0);
-    m_cursorY = fields.at(1).toDouble(0.0);
-    m_cursorShapeId = static_cast<uint32_t>(fields.at(2).toInteger(0));
-    m_cursorVisible = fields.at(3).toBool(false);
-    const auto it = m_cursors.constFind(m_cursorShapeId);
-    if (it != m_cursors.constEnd()) {
-        emit cursorChanged(it->image, it->hotspot, m_cursorX, m_cursorY, m_cursorVisible);
-    } else {
-        emit cursorChanged(QImage(), QPoint(), m_cursorX, m_cursorY, false);
-    }
+    QImage shape(raw, w, h, w * 4, QImage::Format_ARGB32_Premultiplied);
+    emit cursorChanged(shape.copy(), QPoint(hotX, hotY));
 }
 
 } // namespace omamox

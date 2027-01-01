@@ -71,6 +71,7 @@ protected:
 
 private:
     void syncShortcutInhibit();
+    void applyGliffCursor(const QImage& shape, const QPoint& hotspot);
     void startGliff(bool silentUpgrade = false);
     void startVnc(const QString& fallbackReason = QString());
     void scheduleGliffUpgrade();
@@ -93,11 +94,6 @@ private:
 
     QColor m_bg{QStringLiteral("#1a1b26")};
     QImage m_frame;
-    QImage m_cursorShape;
-    QPoint m_cursorHotspot;
-    double m_cursorX = 0.0;
-    double m_cursorY = 0.0;
-    bool m_cursorVisible = false;
 
     QVariantMap m_spec;
     QString m_gliffProgram;

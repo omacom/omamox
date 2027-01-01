@@ -1,12 +1,14 @@
 #include "desktop_item.h"
 
 #include <QClipboard>
+#include <QCursor>
 #include <QFocusEvent>
 #include <QGuiApplication>
 #include <QHoverEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPixmap>
 #include <QQuickWindow>
 #include <QWheelEvent>
 
@@ -143,6 +145,7 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
             m_vnc.stop();
         }
         setState(QStringLiteral("gliff"), info);
+        applyGliffCursor(QImage(), QPoint());
     });
     connect(&m_gliff, &GliffClient::frameReady, this, [this](const QImage& img) {
         const bool had = !m_frame.isNull();
@@ -154,13 +157,8 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
         }
     });
     connect(&m_gliff, &GliffClient::cursorChanged, this,
-            [this](const QImage& shape, const QPoint& hotspot, double x, double y, bool visible) {
-        m_cursorShape = shape;
-        m_cursorHotspot = hotspot;
-        m_cursorX = x;
-        m_cursorY = y;
-        m_cursorVisible = visible;
-        update();
+            [this](const QImage& shape, const QPoint& hotspot) {
+        applyGliffCursor(shape, hotspot);
     });
     connect(&m_gliff, &GliffClient::failed, this, [this](const QString& reason) {
         m_pressedGliffKeys.clear();
@@ -216,8 +214,25 @@ void DesktopItem::setState(const QString& backend, const QString& status) {
     if (m_backend != backend || m_statusText != status) {
         m_backend = backend;
         m_statusText = status;
+        if (m_backend != QLatin1String("gliff")) {
+            unsetCursor();
+        }
         emit stateChanged();
         syncShortcutInhibit();
+    }
+}
+
+void DesktopItem::applyGliffCursor(const QImage& shape, const QPoint& hotspot) {
+    if (m_backend != QLatin1String("gliff")) {
+        unsetCursor();
+        return;
+    }
+    if (!shape.isNull()) {
+        setCursor(QCursor(QPixmap::fromImage(shape), hotspot.x(), hotspot.y()));
+    } else if (m_gliff.isHeadless()) {
+        setCursor(Qt::BlankCursor);
+    } else {
+        unsetCursor();
     }
 }
 
@@ -274,7 +289,7 @@ void DesktopItem::stop() {
     m_gliff.stop();
     m_vnc.stop();
     m_frame = QImage();
-    m_cursorVisible = false;
+    unsetCursor();
     setState(QStringLiteral("idle"), QString());
     syncShortcutInhibit();
     update();
@@ -334,7 +349,7 @@ void DesktopItem::scheduleReconnect(const QString& reason) {
         const int delayMs = kBackoffMs[m_reconnectAttempts];
         ++m_reconnectAttempts;
         m_frame = QImage();
-        m_cursorVisible = false;
+        unsetCursor();
         update();
         setState(QStringLiteral("connecting"),
                  QStringLiteral("Reconnecting to screen (%1/%2)…").arg(m_reconnectAttempts).arg(kMaxAutoRetries));
@@ -343,7 +358,7 @@ void DesktopItem::scheduleReconnect(const QString& reason) {
     }
 
     m_frame = QImage();
-    m_cursorVisible = false;
+    unsetCursor();
     update();
     setState(QStringLiteral("error"), reason);
 }
@@ -438,18 +453,6 @@ void DesktopItem::paint(QPainter* painter) {
     const QRectF dst = targetRect();
     painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
     painter->drawImage(dst, m_frame);
-
-    if (m_backend == QLatin1String("gliff") && m_cursorVisible && !m_cursorShape.isNull()) {
-        const double lw = m_gliff.logicalWidth();
-        const double lh = m_gliff.logicalHeight();
-        if (lw > 0 && lh > 0) {
-            const qreal sx = dst.width() / lw;
-            const qreal sy = dst.height() / lh;
-            const qreal cx = dst.x() + (m_cursorX - m_cursorHotspot.x()) * sx;
-            const qreal cy = dst.y() + (m_cursorY - m_cursorHotspot.y()) * sy;
-            painter->drawImage(QRectF(cx, cy, m_cursorShape.width() * sx, m_cursorShape.height() * sy), m_cursorShape);
-        }
-    }
 }
 
 void DesktopItem::geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) {
