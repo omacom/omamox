@@ -94,14 +94,17 @@ Item {
     }
 
     function applyStartupTab() {
-        if (!vm || !vm.name) return
+        if (!vm || !vm.name) return false
         if (App.startupTab === "screen") {
             activeTab = 1
             App.consumeStartupTab()
+            return true
         } else if (App.startupTab === "terminal") {
             activeTab = 0
             App.consumeStartupTab()
+            return true
         }
+        return false
     }
 
     function syncAgentVm() {
@@ -110,7 +113,9 @@ Item {
 
     Component.onCompleted: {
         syncAgentVm()
-        applyStartupTab()
+        if (!applyStartupTab() && vm && vm.name) {
+            activeTab = (vm.mode === "full") ? 1 : 0
+        }
     }
 
     Shortcut {
@@ -165,7 +170,9 @@ Item {
             lastVmInstanceRun = runKey
 
             syncAgentVm()
-            applyStartupTab()
+            if (!applyStartupTab() && name.length > 0 && !sameVm) {
+                activeTab = (vm.mode === "full") ? 1 : 0
+            }
             currentTermIdx = findTermIndex(name)
             if (name.length > 0 && isRunning) {
                 if (currentTermIdx < 0) {
