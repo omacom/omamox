@@ -147,6 +147,18 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(newVmDialog, "close"));
         QTest::qWait(100);
 
+        // Verify Shift+Escape inside DesktopView drops focus & emits shortcutsReleased cleanly
+        QQuickItem* desktopView = findByName(win->contentItem(), QStringLiteral("desktopView"));
+        QVERIFY(desktopView != nullptr);
+        desktopView->forceActiveFocus();
+        QCoreApplication::processEvents();
+        QVERIFY(desktopView->hasActiveFocus());
+        QSignalSpy releasedSpy(desktopView, SIGNAL(shortcutsReleased()));
+        QKeyEvent shiftEsc(QEvent::KeyPress, Qt::Key_Escape, Qt::ShiftModifier);
+        QCoreApplication::sendEvent(desktopView, &shiftEsc);
+        QCOMPARE(releasedSpy.count(), 1);
+        QVERIFY(!desktopView->hasActiveFocus());
+
         QVERIFY(detailView->setProperty("activeTab", 0));
         QCoreApplication::processEvents();
         QVERIFY2(warnings.isEmpty(), "Expected zero QML warnings after opening AgentChatDrawer and switching tabs");

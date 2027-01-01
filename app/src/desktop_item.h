@@ -2,9 +2,11 @@
 
 #include "gliff_client.h"
 #include "vnc_client.h"
+#include "wayland_shortcut_inhibitor.h"
 
 #include <QColor>
 #include <QImage>
+#include <QMetaObject>
 #include <QPoint>
 #include <QQuickPaintedItem>
 #include <QRectF>
@@ -23,6 +25,7 @@ class DesktopItem : public QQuickPaintedItem {
     Q_PROPERTY(bool hasFrame READ hasFrame NOTIFY stateChanged)
     Q_PROPERTY(bool gliffAvailable READ gliffAvailable NOTIFY stateChanged)
     Q_PROPERTY(bool vncAvailable READ vncAvailable NOTIFY stateChanged)
+    Q_PROPERTY(bool shortcutsCaptured READ shortcutsCaptured NOTIFY shortcutsCapturedChanged)
 
 public:
     explicit DesktopItem(QQuickItem* parent = nullptr);
@@ -36,6 +39,7 @@ public:
     bool hasFrame() const { return !m_frame.isNull(); }
     bool gliffAvailable() const { return !m_gliffProgram.isEmpty(); }
     bool vncAvailable() const { return !m_vncLocalSocket.isEmpty() || !m_vncWsUrl.isEmpty(); }
+    bool shortcutsCaptured() const { return m_shortcutsCaptured; }
 
     Q_INVOKABLE void start(const QVariantMap& spec);
     Q_INVOKABLE void stop();
@@ -48,9 +52,12 @@ public:
 signals:
     void appearanceChanged();
     void stateChanged();
+    void shortcutsCapturedChanged();
+    void shortcutsReleased();
 
 protected:
     bool event(QEvent* ev) override;
+    void itemChange(ItemChange change, const ItemChangeData& value) override;
     void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
     void hoverMoveEvent(QHoverEvent* ev) override;
     void mouseMoveEvent(QMouseEvent* ev) override;
@@ -59,9 +66,11 @@ protected:
     void wheelEvent(QWheelEvent* ev) override;
     void keyPressEvent(QKeyEvent* ev) override;
     void keyReleaseEvent(QKeyEvent* ev) override;
+    void focusInEvent(QFocusEvent* ev) override;
     void focusOutEvent(QFocusEvent* ev) override;
 
 private:
+    void syncShortcutInhibit();
     void startGliff(bool silentUpgrade = false);
     void startVnc(const QString& fallbackReason = QString());
     void scheduleGliffUpgrade();
@@ -74,6 +83,10 @@ private:
 
     GliffClient m_gliff;
     VncClient m_vnc;
+    WaylandShortcutInhibitor m_shortcutInhibitor;
+    QMetaObject::Connection m_windowActiveConn;
+    QMetaObject::Connection m_windowVisibleConn;
+    bool m_shortcutsCaptured = false;
     QTimer m_resizeTimer;
     QTimer m_reconnectTimer;
     QTimer m_gliffUpgradeTimer;

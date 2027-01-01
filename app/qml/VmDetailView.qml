@@ -650,12 +650,87 @@ Item {
                 readonly property bool isError: root.isRunning && desktopView.backend === "error"
                 readonly property bool isConnecting: root.isRunning && !isError && !desktopView.hasFrame
                 readonly property bool showOverlay: !root.isRunning || isError || isConnecting
+                property string shortcutHintText: ""
+                property bool shortcutHintActive: false
+                property bool shownCaptureHintOnce: false
+
+                function showShortcutHint(text, active) {
+                    shortcutHintText = text
+                    shortcutHintActive = active
+                    shortcutHintTimer.restart()
+                }
+
+                function clearShortcutHint() {
+                    shortcutHintTimer.stop()
+                    shortcutHintText = ""
+                }
+
+                onShowOverlayChanged: {
+                    if (showOverlay) {
+                        clearShortcutHint()
+                    } else if (root.activeTab === 1 && Window.window && Window.window.activeFocusItem === null) {
+                        desktopView.forceActiveFocus()
+                    }
+                }
+
+                Timer {
+                    id: shortcutHintTimer
+                    interval: 2800
+                    onTriggered: screenTab.shortcutHintText = ""
+                }
 
                 DesktopView {
                     id: desktopView
+                    objectName: "desktopView"
                     anchors.fill: parent
                     backgroundColor: Theme.background
                     visible: root.isRunning
+                    onShortcutsCapturedChanged: {
+                        if (shortcutsCaptured) {
+                            if (!screenTab.shownCaptureHintOnce) {
+                                screenTab.shownCaptureHintOnce = true
+                                screenTab.showShortcutHint("Super captured · Shift+Esc to release", true)
+                            } else if (screenTab.shortcutHintText.length > 0 && !screenTab.shortcutHintActive) {
+                                screenTab.clearShortcutHint()
+                            }
+                        }
+                    }
+                    onShortcutsReleased: {
+                        screenTab.showShortcutHint("Shortcuts released · Click screen to capture", false)
+                    }
+                }
+
+                OmSurface {
+                    id: shortcutHintPill
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 16
+                    z: 2
+                    implicitWidth: shortcutHintRow.implicitWidth + 24
+                    implicitHeight: 32
+                    opacity: (!screenTab.showOverlay && screenTab.shortcutHintText.length > 0) ? 0.94 : 0.0
+                    visible: opacity > 0.0
+
+                    Behavior on opacity {
+                        NumberAnimation { duration: 180; easing.type: Easing.OutQuad }
+                    }
+
+                    RowLayout {
+                        id: shortcutHintRow
+                        anchors.centerIn: parent
+                        spacing: 8
+
+                        OmDot {
+                            tone: screenTab.shortcutHintActive ? Theme.accent : Theme.muted
+                        }
+
+                        Text {
+                            text: screenTab.shortcutHintText
+                            font.family: Theme.uiFont
+                            font.pixelSize: 12
+                            color: Theme.foreground
+                        }
+                    }
                 }
 
                 // Overlay while connecting, errored, or stopped (fades out cleanly on first frame)
@@ -664,6 +739,7 @@ Item {
                     anchors.fill: parent
                     opacity: screenTab.showOverlay ? 1.0 : 0.0
                     visible: opacity > 0.0
+                    enabled: screenTab.showOverlay
 
                     Behavior on opacity {
                         NumberAnimation { duration: 180; easing.type: Easing.OutQuad }

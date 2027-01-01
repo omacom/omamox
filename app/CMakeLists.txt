@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(omamox-app VERSION 1.0.0 LANGUAGES CXX)
+project(omamox-app VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -8,9 +8,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
+set(QT_NO_PRIVATE_MODULE_WARNING ON)
 find_package(Qt6 REQUIRED COMPONENTS
     Core
     Gui
+    GuiPrivate
     Qml
     Quick
     QuickControls2
@@ -20,6 +22,7 @@ find_package(Qt6 REQUIRED COMPONENTS
 find_package(ghostty-vt REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavcodec libswscale libavutil)
+pkg_check_modules(WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 
 find_package(Qt6 OPTIONAL_COMPONENTS Test)
 
@@ -44,6 +47,10 @@ set(OMAMOX_CORE_SOURCES
     src/gliff_client.cpp
     src/vnc_client.h
     src/vnc_client.cpp
+    src/wayland_shortcuts_inhibit_protocol.h
+    src/wayland_shortcuts_inhibit_protocol.c
+    src/wayland_shortcut_inhibitor.h
+    src/wayland_shortcut_inhibitor.cpp
     src/desktop_item.h
     src/desktop_item.cpp
 )
@@ -60,12 +67,14 @@ target_include_directories(omamox_core PUBLIC
 target_link_libraries(omamox_core PUBLIC
     Qt6::Core
     Qt6::Gui
+    Qt6::GuiPrivate
     Qt6::Qml
     Qt6::Quick
     Qt6::QuickControls2
     Qt6::Network
     ghostty-vt::ghostty-vt
     PkgConfig::FFMPEG
+    PkgConfig::WAYLAND_CLIENT
     util
 )
 

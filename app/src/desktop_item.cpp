@@ -148,7 +148,10 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
         const bool had = !m_frame.isNull();
         m_frame = img;
         update();
-        if (had != !m_frame.isNull()) emit stateChanged();
+        if (had != !m_frame.isNull()) {
+            emit stateChanged();
+            syncShortcutInhibit();
+        }
     });
     connect(&m_gliff, &GliffClient::cursorChanged, this,
             [this](const QImage& shape, const QPoint& hotspot, double x, double y, bool visible) {
@@ -184,7 +187,10 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
         const bool had = !m_frame.isNull();
         m_frame = img;
         update();
-        if (had != !m_frame.isNull()) emit stateChanged();
+        if (had != !m_frame.isNull()) {
+            emit stateChanged();
+            syncShortcutInhibit();
+        }
     });
     connect(&m_vnc, &VncClient::failed, this, [this](const QString& reason) {
         m_pressedVncKeys.clear();
@@ -193,6 +199,8 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
 }
 
 DesktopItem::~DesktopItem() {
+    disconnect(m_windowActiveConn);
+    disconnect(m_windowVisibleConn);
     stop();
 }
 
@@ -209,6 +217,19 @@ void DesktopItem::setState(const QString& backend, const QString& status) {
         m_backend = backend;
         m_statusText = status;
         emit stateChanged();
+        syncShortcutInhibit();
+    }
+}
+
+void DesktopItem::syncShortcutInhibit() {
+    QQuickWindow* win = window();
+    const bool connected = (m_backend == QLatin1String("gliff") || m_backend == QLatin1String("vnc"));
+    const bool shouldInhibit =
+        connected && hasFrame() && isVisible() && hasActiveFocus() && win && win->isVisible() && win->isActive();
+    const bool captured = m_shortcutInhibitor.setInhibited(win, shouldInhibit);
+    if (m_shortcutsCaptured != captured) {
+        m_shortcutsCaptured = captured;
+        emit shortcutsCapturedChanged();
     }
 }
 
@@ -255,6 +276,7 @@ void DesktopItem::stop() {
     m_frame = QImage();
     m_cursorVisible = false;
     setState(QStringLiteral("idle"), QString());
+    syncShortcutInhibit();
     update();
 }
 
@@ -526,7 +548,49 @@ bool DesktopItem::event(QEvent* ev) {
     return QQuickPaintedItem::event(ev);
 }
 
+void DesktopItem::itemChange(ItemChange change, const ItemChangeData& value) {
+    QQuickPaintedItem::itemChange(change, value);
+    if (change == ItemVisibleHasChanged) {
+        if (!value.boolValue) {
+            releasePressedKeys();
+        }
+        syncShortcutInhibit();
+    } else if (change == ItemSceneChange) {
+        disconnect(m_windowActiveConn);
+        disconnect(m_windowVisibleConn);
+        if (QQuickWindow* win = value.window) {
+            m_windowActiveConn = connect(win, &QWindow::activeChanged, this, [this]() {
+                if (!window() || !window()->isActive()) {
+                    releasePressedKeys();
+                }
+                syncShortcutInhibit();
+            });
+            m_windowVisibleConn = connect(win, &QWindow::visibleChanged, this, [this]() {
+                if (!window() || !window()->isVisible()) {
+                    releasePressedKeys();
+                }
+                syncShortcutInhibit();
+            });
+        }
+        syncShortcutInhibit();
+    }
+}
+
 void DesktopItem::keyPressEvent(QKeyEvent* ev) {
+    // Shift+Escape releases keyboard/shortcut capture back to the host (matching gliff).
+    const Qt::KeyboardModifiers modMask =
+        Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier;
+    if (ev->key() == Qt::Key_Escape && (ev->modifiers() & modMask) == Qt::ShiftModifier) {
+        if (!ev->isAutoRepeat()) {
+            releasePressedKeys();
+            setFocus(false);
+            syncShortcutInhibit();
+            emit shortcutsReleased();
+        }
+        ev->accept();
+        return;
+    }
+
     if (m_backend == QLatin1String("gliff")) {
         const uint32_t code = qtKeyToEvdev(ev);
         if (code != 0) {
@@ -570,9 +634,15 @@ void DesktopItem::keyReleaseEvent(QKeyEvent* ev) {
     }
 }
 
+void DesktopItem::focusInEvent(QFocusEvent* ev) {
+    QQuickPaintedItem::focusInEvent(ev);
+    syncShortcutInhibit();
+}
+
 void DesktopItem::focusOutEvent(QFocusEvent* ev) {
     releasePressedKeys();
     QQuickPaintedItem::focusOutEvent(ev);
+    syncShortcutInhibit();
 }
 
 } // namespace omamox
