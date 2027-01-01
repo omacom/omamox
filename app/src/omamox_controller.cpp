@@ -1130,7 +1130,15 @@ QVariantList OmamoxController::baseTemplates() const {
         return 4;
     };
     std::stable_sort(out.begin(), out.end(), [&](const QVariant& a, const QVariant& b) {
-        return rankOf(a.toMap()) < rankOf(b.toMap());
+        const QVariantMap ma = a.toMap();
+        const QVariantMap mb = b.toMap();
+        const int ra = rankOf(ma);
+        const int rb = rankOf(mb);
+        if (ra != rb) return ra < rb;
+        const QString ca = ma.value(QStringLiteral("created_at")).toString();
+        const QString cb = mb.value(QStringLiteral("created_at")).toString();
+        if (ca != cb) return ca > cb;
+        return ma.value(QStringLiteral("name")).toString() > mb.value(QStringLiteral("name")).toString();
     });
     return out;
 }
