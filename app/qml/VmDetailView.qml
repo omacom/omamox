@@ -22,9 +22,6 @@ Item {
     readonly property bool isRunning: vm.state === "running" || vm.state === "starting"
     readonly property bool isPaused: vm.state === "paused"
     readonly property bool isLocalHost: App.activeHost.isLocal === true
-    readonly property string vmSpecText: (vm.vcpus || 0) > 0
-        ? (vm.vcpus + " vCPU · " + Math.round((vm.memory_mb || 0) / 1024) + " GB")
-        : ""
 
     ListModel {
         id: termVmsModel
@@ -605,7 +602,6 @@ Item {
                     OmBootSplash {
                         Layout.alignment: Qt.AlignHCenter
                         mode: root.isPaused ? "paused" : "standby"
-                        specText: root.vmSpecText
                         maxWidth: Math.max(324, terminalTab.width - 96)
                     }
 
@@ -683,7 +679,6 @@ Item {
                                     ? "connecting"
                                     : (root.isPaused ? "paused" : "standby"))
                             label: "Connecting to " + (vm.name || "screen")
-                            specText: root.vmSpecText
                             maxWidth: Math.max(324, screenOverlay.width - 96)
                         }
 
