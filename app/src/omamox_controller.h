@@ -53,7 +53,6 @@ class OmamoxController : public QObject {
     Q_PROPERTY(bool altHeld READ altHeld NOTIFY altHeldChanged)
 
     Q_PROPERTY(bool startupOpenNew READ startupOpenNew NOTIFY startupOptionsChanged)
-    Q_PROPERTY(bool startupOpenTemplates READ startupOpenTemplates NOTIFY startupOptionsChanged)
     Q_PROPERTY(QString startupVmName READ startupVmName NOTIFY startupOptionsChanged)
     Q_PROPERTY(QString startupTab READ startupTab NOTIFY startupOptionsChanged)
 
@@ -99,10 +98,9 @@ public:
     bool toastIsError() const { return m_toastIsError; }
     bool altHeld() const { return m_altHeld; }
     bool startupOpenNew() const { return m_startupOpenNew; }
-    bool startupOpenTemplates() const { return m_startupOpenTemplates; }
     QString startupVmName() const { return m_startupVmName; }
     QString startupTab() const { return m_startupTab; }
-    void setStartupOptions(bool openNew, const QString& vmName, const QString& tab, bool openTemplates = false);
+    void setStartupOptions(bool openNew, const QString& vmName, const QString& tab);
     void setLocalDaemonAutoStartCommand(const QString& program, const QStringList& args);
     void setSshProgram(const QString& program);
     void seedPreviewState(const QVariantMap& hostInfo, const QVariantList& vms, const QString& selectedVmName = QString());
@@ -157,7 +155,6 @@ public:
     Q_INVOKABLE void copyToClipboard(const QString& text);
     Q_INVOKABLE void clearToast();
     Q_INVOKABLE void consumeStartupOpenNew();
-    Q_INVOKABLE void consumeStartupOpenTemplates();
     Q_INVOKABLE void consumeStartupTab();
     Q_INVOKABLE QString sshCommandForVm(const QVariantMap& vm) const;
     Q_INVOKABLE QString gliffCommandForVm(const QVariantMap& vm) const;
@@ -276,7 +273,6 @@ private:
     bool m_toastIsError = false;
     bool m_altHeld = false;
     bool m_startupOpenNew = false;
-    bool m_startupOpenTemplates = false;
     QString m_startupVmName;
     QString m_startupTab;
 

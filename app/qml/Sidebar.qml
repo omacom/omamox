@@ -4,7 +4,7 @@ import QtQuick.Layouts
 Rectangle {
     id: sidebar
 
-    property string currentSection: "vm" // "vm" | "templates" | "settings"
+    property string currentSection: "vm" // "vm" | "settings"
     signal openNewVm()
     signal openAddHost()
     signal sectionSelected(string section)
@@ -312,13 +312,6 @@ Rectangle {
             Layout.fillWidth: true
             Layout.margins: 8
             spacing: 2
-
-            NavRow {
-                label: "Templates"
-                count: App.images.length > 0 ? App.images.length : ""
-                current: sidebar.currentSection === "templates"
-                onClicked: sidebar.sectionSelected("templates")
-            }
 
             NavRow {
                 label: "Settings"

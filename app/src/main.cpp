@@ -21,11 +21,9 @@ int main(int argc, char* argv[]) {
     parser.setApplicationDescription(QStringLiteral("Virtual Omarchy desktop manager"));
     parser.addHelpOption();
     QCommandLineOption newOpt(QStringLiteral("new"), QStringLiteral("Open the New VM dialog on startup."));
-    QCommandLineOption templatesOpt(QStringLiteral("templates"), QStringLiteral("Open the Templates view on startup."));
     QCommandLineOption vmOpt(QStringLiteral("vm"), QStringLiteral("Select a VM on startup."), QStringLiteral("name"));
     QCommandLineOption tabOpt(QStringLiteral("tab"), QStringLiteral("Initial VM tab (terminal or screen)."), QStringLiteral("tab"));
     parser.addOption(newOpt);
-    parser.addOption(templatesOpt);
     parser.addOption(vmOpt);
     parser.addOption(tabOpt);
     parser.parse(app.arguments());
@@ -41,7 +39,7 @@ int main(int argc, char* argv[]) {
 
     omamox::ThemeManager theme;
     omamox::OmamoxController controller;
-    controller.setStartupOptions(parser.isSet(newOpt), parser.value(vmOpt), parser.value(tabOpt), parser.isSet(templatesOpt));
+    controller.setStartupOptions(parser.isSet(newOpt), parser.value(vmOpt), parser.value(tabOpt));
     omamox::AgentChatController agentChat;
 
     QQmlApplicationEngine engine;

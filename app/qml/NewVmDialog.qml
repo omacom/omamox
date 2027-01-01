@@ -32,6 +32,27 @@ OmDialog {
         return ""
     }
 
+    function sourceTitle(image) {
+        if (!image) return ""
+        var track = image.cloud_track ? String(image.cloud_track) : ""
+        if (track === "stable") return "Omarchy Stable"
+        if (track === "rc") return "Omarchy RC"
+        if (track === "edge") return "Omarchy Edge"
+        return image.name || ""
+    }
+
+    function sourceDetail(image) {
+        if (!image) return ""
+        var name = String(image.name || "")
+        if (image.cloud_track && name.toLowerCase().startsWith("omarchy-cloud-")) {
+            return name.slice("omarchy-cloud-".length)
+        }
+        if (image.size_bytes > 0) {
+            return App.formatBytes(image.size_bytes)
+        }
+        return ""
+    }
+
     function openWithDefaults(preselectedImage, preselectedKind) {
         nameField.text = ""
         userField.text = "omarchy"
@@ -224,7 +245,6 @@ OmDialog {
 
             OmField {
                 label: "Omarchy"
-                hint: dlg.selectedMode === "tiny" ? "~400MB RAM" : "~900MB RAM"
 
                 OmSegmentedControl {
                     Layout.fillWidth: true
@@ -337,7 +357,9 @@ OmDialog {
                             model: dlg.sources
                             textRole: "name"
                             placeholder: dlg.sourceKind === "iso" ? "No installer ISOs imported" : "No base templates imported"
-                            detailFor: function(image) { return image.description || "" }
+                            labelFor: dlg.sourceTitle
+                            detailFor: dlg.sourceDetail
+                            monoDetail: true
                         }
                     }
                 }

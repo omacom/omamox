@@ -163,12 +163,11 @@ private slots:
         QCoreApplication::processEvents();
         QVERIFY2(warnings.isEmpty(), "Expected zero QML warnings after opening AgentChatDrawer and switching tabs");
 
-        // Verify --templates startup option navigates to TemplatesView cleanly
-        controller.setStartupOptions(false, QString(), QString(), /*openTemplates=*/true);
+        // Verify Settings section switches cleanly
+        QVERIFY(win->setProperty("currentSection", QStringLiteral("settings")));
         QCoreApplication::processEvents();
-        QCOMPARE(win->property("currentSection").toString(), QStringLiteral("templates"));
-        QVERIFY(!controller.startupOpenTemplates());
-        QVERIFY2(warnings.isEmpty(), "Expected zero QML warnings in TemplatesView");
+        QCOMPARE(win->property("currentSection").toString(), QStringLiteral("settings"));
+        QVERIFY2(warnings.isEmpty(), "Expected zero QML warnings in SettingsView");
     }
 };
 

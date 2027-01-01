@@ -26,7 +26,6 @@
         <file>Sidebar.qml</file>
         <file>AgentChatDrawer.qml</file>
         <file>VmDetailView.qml</file>
-        <file>TemplatesView.qml</file>
         <file>SettingsView.qml</file>
         <file>NewVmDialog.qml</file>
         <file>HostDialog.qml</file>

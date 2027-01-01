@@ -16,7 +16,7 @@ ApplicationWindow {
     palette.mid: Qt.alpha(Theme.foreground, 0.2)   // scroll bars
     palette.dark: Qt.alpha(Theme.foreground, 0.35)
 
-    property string currentSection: "vm" // "vm" | "templates" | "settings"
+    property string currentSection: "vm" // "vm" | "settings"
     property string pendingDeleteVm: ""
     property bool pendingDeleteRunning: false
 
@@ -31,10 +31,6 @@ ApplicationWindow {
     }
 
     function applyStartupOptions() {
-        if (App.startupOpenTemplates) {
-            App.consumeStartupOpenTemplates()
-            win.currentSection = "templates"
-        }
         if (App.startupOpenNew) {
             App.consumeStartupOpenNew()
             newVmDialog.openWithDefaults("", "base")
@@ -137,15 +133,6 @@ ApplicationWindow {
                         text: "Manage Hosts"
                         onClicked: win.currentSection = "settings"
                     }
-                }
-            }
-
-            // Templates View
-            TemplatesView {
-                anchors.fill: parent
-                visible: win.currentSection === "templates"
-                onNewVmFromTemplate: function(imageName, imageKind) {
-                    newVmDialog.openWithDefaults(imageName, imageKind)
                 }
             }
 

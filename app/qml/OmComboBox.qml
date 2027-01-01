@@ -3,12 +3,29 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // Themed ComboBox. The built-in `flat` drops the field chrome for use as an inline switcher.
-// `detailFor` is an optional function(modelData) returning a muted trailing label for each option.
+// `labelFor` and `detailFor` are optional functions(modelData) for custom primary and trailing labels.
 ComboBox {
     id: control
 
     property string placeholder: ""
+    property var labelFor: null
     property var detailFor: null
+    property bool monoDetail: false
+
+    function itemLabel(item) {
+        if (!item) return ""
+        return labelFor ? labelFor(item) : (item[textRole] || "")
+    }
+
+    function currentDisplay() {
+        if (count === 0) return placeholder
+        if (!labelFor) return displayText
+        var item = (model && currentIndex >= 0 && currentIndex < count) ? model[currentIndex] : null
+        if (!item) return displayText
+        var label = itemLabel(item)
+        var detail = detailFor ? detailFor(item) : ""
+        return detail.length > 0 ? (label + " · " + detail) : label
+    }
 
     implicitHeight: flat ? 28 : 32
     font.family: Theme.uiFont
@@ -18,9 +35,10 @@ ComboBox {
 
     contentItem: Text {
         leftPadding: control.flat ? 6 : 10
+        rightPadding: control.flat ? 22 : 28
         topPadding: 0
         bottomPadding: 0
-        text: control.count > 0 ? control.displayText : control.placeholder
+        text: control.currentDisplay()
         font.family: control.font.family
         font.pixelSize: control.font.pixelSize
         font.weight: control.flat ? Font.DemiBold : Font.Normal
@@ -96,7 +114,7 @@ ComboBox {
             Text {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
-                text: option.modelData[control.textRole] || ""
+                text: control.itemLabel(option.modelData)
                 font.family: Theme.uiFont
                 font.pixelSize: 13
                 color: Theme.foreground
@@ -109,8 +127,8 @@ ComboBox {
                 Layout.alignment: Qt.AlignVCenter
                 visible: text.length > 0
                 text: control.detailFor ? control.detailFor(option.modelData) : ""
-                font.family: Theme.uiFont
-                font.pixelSize: 12
+                font.family: control.monoDetail ? Theme.monoFont : Theme.uiFont
+                font.pixelSize: control.monoDetail ? 11 : 12
                 color: Theme.muted
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight

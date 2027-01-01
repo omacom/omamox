@@ -795,14 +795,13 @@ void OmamoxController::tryAutoStartLocalDaemon(quint64 gen) {
     proc->start(m_daemonStartProgram, m_daemonStartArgs);
 }
 
-void OmamoxController::setStartupOptions(bool openNew, const QString& vmName, const QString& tab, bool openTemplates) {
+void OmamoxController::setStartupOptions(bool openNew, const QString& vmName, const QString& tab) {
     const QString cleanVm = vmName.trimmed();
     QString cleanTab = tab.trimmed().toLower();
     if (cleanTab != QLatin1String("terminal") && cleanTab != QLatin1String("screen")) {
         cleanTab.clear();
     }
     m_startupOpenNew = openNew;
-    m_startupOpenTemplates = openTemplates;
     m_startupVmName = cleanVm;
     m_startupTab = cleanTab;
     emit startupOptionsChanged();
@@ -818,12 +817,6 @@ void OmamoxController::setStartupOptions(bool openNew, const QString& vmName, co
 void OmamoxController::consumeStartupOpenNew() {
     if (!m_startupOpenNew) return;
     m_startupOpenNew = false;
-    emit startupOptionsChanged();
-}
-
-void OmamoxController::consumeStartupOpenTemplates() {
-    if (!m_startupOpenTemplates) return;
-    m_startupOpenTemplates = false;
     emit startupOptionsChanged();
 }
 
