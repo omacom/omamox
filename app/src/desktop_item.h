@@ -60,7 +60,9 @@ protected:
     bool event(QEvent* ev) override;
     void itemChange(ItemChange change, const ItemChangeData& value) override;
     void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
+    void hoverEnterEvent(QHoverEvent* ev) override;
     void hoverMoveEvent(QHoverEvent* ev) override;
+    void hoverLeaveEvent(QHoverEvent* ev) override;
     void mouseMoveEvent(QMouseEvent* ev) override;
     void mousePressEvent(QMouseEvent* ev) override;
     void mouseReleaseEvent(QMouseEvent* ev) override;
@@ -72,7 +74,8 @@ protected:
 
 private:
     void syncShortcutInhibit();
-    void applyGliffCursor(const QImage& shape, const QPoint& hotspot);
+    void updatePointerInFrame();
+    void applyGliffCursor();
     void sendGliffResizeNow();
     void queueGliffPointerMotion(double x, double y, bool immediate = false);
     void flushPendingPointerMotion();
@@ -95,6 +98,12 @@ private:
     QMetaObject::Connection m_windowActiveConn;
     QMetaObject::Connection m_windowVisibleConn;
     bool m_shortcutsCaptured = false;
+    bool m_hovered = false;
+    bool m_pointerInFrame = false;
+    bool m_released = false;
+    QPointF m_lastHoverPos;
+    QImage m_gliffCursorShape;
+    QPoint m_gliffCursorHotspot;
     QTimer m_resizeTimer;
     QTimer m_reconnectTimer;
     QTimer m_gliffUpgradeTimer;

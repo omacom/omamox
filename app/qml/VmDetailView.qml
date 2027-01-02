@@ -73,8 +73,6 @@ Item {
         if (activeTab === 0) {
             var t = currentTerm()
             if (t) t.forceActiveFocus()
-        } else if (activeTab === 1 && isRunning) {
-            desktopView.forceActiveFocus()
         }
     }
 
@@ -693,8 +691,6 @@ Item {
                 onShowOverlayChanged: {
                     if (showOverlay) {
                         clearShortcutHint()
-                    } else if (root.activeTab === 1 && Window.window && Window.window.activeFocusItem === null) {
-                        desktopView.forceActiveFocus()
                     }
                 }
 

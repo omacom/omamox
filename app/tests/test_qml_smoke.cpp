@@ -147,17 +147,16 @@ private slots:
         QVERIFY(QMetaObject::invokeMethod(newVmDialog, "close"));
         QTest::qWait(100);
 
-        // Verify Shift+Escape inside DesktopView drops focus & emits shortcutsReleased cleanly
+        // Verify DesktopView does NOT swallow hotkeys when the pointer is outside the active screen area
         QQuickItem* desktopView = findByName(win->contentItem(), QStringLiteral("desktopView"));
         QVERIFY(desktopView != nullptr);
-        desktopView->forceActiveFocus();
-        QCoreApplication::processEvents();
-        QVERIFY(desktopView->hasActiveFocus());
+        QVERIFY(!desktopView->property("shortcutsCaptured").toBool());
         QSignalSpy releasedSpy(desktopView, SIGNAL(shortcutsReleased()));
-        QKeyEvent shiftEsc(QEvent::KeyPress, Qt::Key_Escape, Qt::ShiftModifier);
-        QCoreApplication::sendEvent(desktopView, &shiftEsc);
-        QCOMPARE(releasedSpy.count(), 1);
-        QVERIFY(!desktopView->hasActiveFocus());
+        QKeyEvent superKey(QEvent::KeyPress, Qt::Key_Super_L, Qt::MetaModifier);
+        superKey.setAccepted(false);
+        QCoreApplication::sendEvent(desktopView, &superKey);
+        QVERIFY(!superKey.isAccepted());
+        QCOMPARE(releasedSpy.count(), 0);
 
         QVERIFY(detailView->setProperty("activeTab", 0));
         QCoreApplication::processEvents();

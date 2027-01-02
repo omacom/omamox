@@ -151,7 +151,9 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickItem(parent) {
             m_vnc.stop();
         }
         setState(QStringLiteral("gliff"), info);
-        applyGliffCursor(QImage(), QPoint());
+        m_gliffCursorShape = QImage();
+        m_gliffCursorHotspot = QPoint();
+        applyGliffCursor();
         sendGliffResizeNow();
     }, Qt::QueuedConnection);
 
@@ -160,19 +162,24 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickItem(parent) {
         const QImage img = m_gliff->takeLatestFrame();
         if (img.isNull()) return;
         const bool had = !m_frame.isNull();
+        const bool sizeChanged = (img.size() != m_frame.size());
         m_frame = img;
         m_frameDirty = true;
         update();
         if (!had) {
             emit stateChanged();
-            syncShortcutInhibit();
+        }
+        if (!had || sizeChanged) {
+            updatePointerInFrame();
         }
     }, Qt::QueuedConnection);
 
     connect(m_gliff, &GliffClient::cursorChanged, this,
             [this](quint64 gen, const QImage& shape, const QPoint& hotspot) {
         if (gen != m_gliffGen) return;
-        applyGliffCursor(shape, hotspot);
+        m_gliffCursorShape = shape;
+        m_gliffCursorHotspot = hotspot;
+        applyGliffCursor();
     }, Qt::QueuedConnection);
 
     connect(m_gliff, &GliffClient::failed, this, [this](quint64 gen, const QString& reason) {
@@ -200,12 +207,15 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickItem(parent) {
     connect(&m_vnc, &VncClient::frameReady, this, [this](const QImage& img) {
         if (m_backend == QLatin1String("gliff")) return;
         const bool had = !m_frame.isNull();
+        const bool sizeChanged = (img.size() != m_frame.size());
         m_frame = img;
         m_frameDirty = true;
         update();
         if (had != !m_frame.isNull()) {
             emit stateChanged();
-            syncShortcutInhibit();
+        }
+        if (!had || sizeChanged) {
+            updatePointerInFrame();
         }
     });
     connect(&m_vnc, &VncClient::failed, this, [this](const QString& reason) {
@@ -251,13 +261,14 @@ void DesktopItem::setState(const QString& backend, const QString& status) {
     }
 }
 
-void DesktopItem::applyGliffCursor(const QImage& shape, const QPoint& hotspot) {
-    if (m_backend != QLatin1String("gliff")) {
+void DesktopItem::applyGliffCursor() {
+    if (m_backend != QLatin1String("gliff") || !m_pointerInFrame) {
         unsetCursor();
         return;
     }
-    if (!shape.isNull()) {
-        setCursor(QCursor(QPixmap::fromImage(shape), hotspot.x(), hotspot.y()));
+    if (!m_gliffCursorShape.isNull()) {
+        setCursor(QCursor(QPixmap::fromImage(m_gliffCursorShape),
+                          m_gliffCursorHotspot.x(), m_gliffCursorHotspot.y()));
     } else if (m_gliff && m_gliff->isHeadless()) {
         setCursor(Qt::BlankCursor);
     } else {
@@ -265,11 +276,46 @@ void DesktopItem::applyGliffCursor(const QImage& shape, const QPoint& hotspot) {
     }
 }
 
+void DesktopItem::updatePointerInFrame() {
+    const bool connected = (m_backend == QLatin1String("gliff") || m_backend == QLatin1String("vnc"));
+    const QQuickWindow* win = window();
+    const bool inside = connected && hasFrame() && isVisible() && m_hovered
+        && win && win->isVisible() && win->isActive()
+        && targetRect().contains(m_lastHoverPos);
+
+    if (inside == m_pointerInFrame) {
+        syncShortcutInhibit();
+        return;
+    }
+
+    m_pointerInFrame = inside;
+    if (!inside) {
+        m_released = false;
+        releasePressedKeys();
+        unsetCursor();
+        if (hasActiveFocus()) {
+            setFocus(false);
+        }
+    } else {
+        applyGliffCursor();
+        if (!m_released && win) {
+            // Focus the VM screen on hover unless the user is typing in a text field
+            // (e.g., Agent drawer or a modal dialog).
+            QQuickItem* focused = win->activeFocusItem();
+            if (!focused || (focused != this && !focused->flags().testFlag(QQuickItem::ItemAcceptsInputMethod))) {
+                forceActiveFocus();
+            }
+        }
+    }
+    syncShortcutInhibit();
+}
+
 void DesktopItem::syncShortcutInhibit() {
     QQuickWindow* win = window();
     const bool connected = (m_backend == QLatin1String("gliff") || m_backend == QLatin1String("vnc"));
     const bool shouldInhibit =
-        connected && hasFrame() && isVisible() && hasActiveFocus() && win && win->isVisible() && win->isActive();
+        connected && hasFrame() && isVisible() && m_pointerInFrame && !m_released
+        && hasActiveFocus() && win && win->isVisible() && win->isActive();
     const bool captured = m_shortcutInhibitor.setInhibited(win, shouldInhibit);
     if (m_shortcutsCaptured != captured) {
         m_shortcutsCaptured = captured;
@@ -365,6 +411,10 @@ void DesktopItem::stop() {
     m_vnc.stop();
     m_frame = QImage();
     m_frameDirty = true;
+    m_pointerInFrame = false;
+    m_released = false;
+    m_gliffCursorShape = QImage();
+    m_gliffCursorHotspot = QPoint();
     unsetCursor();
     setState(QStringLiteral("idle"), QString());
     syncShortcutInhibit();
@@ -595,11 +645,16 @@ void DesktopItem::geometryChange(const QRectF& newGeometry, const QRectF& oldGeo
             m_gliff && m_gliff->isConnected()) {
             m_resizeTimer.start();
         }
+        updatePointerInFrame();
         update();
     }
 }
 
-void DesktopItem::hoverMoveEvent(QHoverEvent* ev) {
+void DesktopItem::hoverEnterEvent(QHoverEvent* ev) {
+    m_hovered = true;
+    m_lastHoverPos = ev->position();
+    updatePointerInFrame();
+    if (!m_pointerInFrame) return;
     double x = 0, y = 0;
     if (!mapPoint(ev->position(), &x, &y)) return;
     if (m_backend == QLatin1String("gliff")) {
@@ -609,7 +664,29 @@ void DesktopItem::hoverMoveEvent(QHoverEvent* ev) {
     }
 }
 
+void DesktopItem::hoverMoveEvent(QHoverEvent* ev) {
+    m_hovered = true;
+    m_lastHoverPos = ev->position();
+    updatePointerInFrame();
+    if (!m_pointerInFrame) return;
+    double x = 0, y = 0;
+    if (!mapPoint(ev->position(), &x, &y)) return;
+    if (m_backend == QLatin1String("gliff")) {
+        queueGliffPointerMotion(x, y);
+    } else if (m_backend == QLatin1String("vnc")) {
+        m_vnc.sendPointerEvent(static_cast<int>(x), static_cast<int>(y), 0);
+    }
+}
+
+void DesktopItem::hoverLeaveEvent(QHoverEvent*) {
+    m_hovered = false;
+    updatePointerInFrame();
+}
+
 void DesktopItem::mouseMoveEvent(QMouseEvent* ev) {
+    m_hovered = true;
+    m_lastHoverPos = ev->position();
+    updatePointerInFrame();
     double x = 0, y = 0;
     if (!mapPoint(ev->position(), &x, &y)) return;
     if (m_backend == QLatin1String("gliff")) {
@@ -620,7 +697,16 @@ void DesktopItem::mouseMoveEvent(QMouseEvent* ev) {
 }
 
 void DesktopItem::mousePressEvent(QMouseEvent* ev) {
+    m_hovered = true;
+    m_lastHoverPos = ev->position();
+    if (!targetRect().contains(ev->position())) {
+        updatePointerInFrame();
+        ev->ignore();
+        return;
+    }
+    m_released = false;
     forceActiveFocus();
+    updatePointerInFrame();
     double x = 0, y = 0;
     if (!mapPoint(ev->position(), &x, &y)) return;
     if (m_backend == QLatin1String("gliff") && m_gliff) {
@@ -653,6 +739,10 @@ void DesktopItem::mouseReleaseEvent(QMouseEvent* ev) {
 }
 
 void DesktopItem::wheelEvent(QWheelEvent* ev) {
+    if (!targetRect().contains(ev->position())) {
+        ev->ignore();
+        return;
+    }
     const QPoint angle = ev->angleDelta();
     if (m_backend == QLatin1String("gliff") && m_gliff) {
         flushPendingPointerMotion();
@@ -684,7 +774,8 @@ void DesktopItem::wheelEvent(QWheelEvent* ev) {
 
 bool DesktopItem::event(QEvent* ev) {
     // Intercept Tab/Backtab before Qt Quick focus traversal steals it from the VM screen
-    if ((ev->type() == QEvent::KeyPress || ev->type() == QEvent::KeyRelease) &&
+    if (m_pointerInFrame && !m_released &&
+        (ev->type() == QEvent::KeyPress || ev->type() == QEvent::KeyRelease) &&
         (m_backend == QLatin1String("gliff") || m_backend == QLatin1String("vnc"))) {
         auto* ke = static_cast<QKeyEvent*>(ev);
         if (ke->key() == Qt::Key_Tab || ke->key() == Qt::Key_Backtab) {
@@ -700,9 +791,10 @@ void DesktopItem::itemChange(ItemChange change, const ItemChangeData& value) {
     QQuickItem::itemChange(change, value);
     if (change == ItemVisibleHasChanged) {
         if (!value.boolValue) {
+            m_hovered = false;
             releasePressedKeys();
         }
-        syncShortcutInhibit();
+        updatePointerInFrame();
     } else if (change == ItemSceneChange) {
         disconnect(m_windowActiveConn);
         disconnect(m_windowVisibleConn);
@@ -711,25 +803,32 @@ void DesktopItem::itemChange(ItemChange change, const ItemChangeData& value) {
                 if (!window() || !window()->isActive()) {
                     releasePressedKeys();
                 }
-                syncShortcutInhibit();
+                updatePointerInFrame();
             });
             m_windowVisibleConn = connect(win, &QWindow::visibleChanged, this, [this]() {
                 if (!window() || !window()->isVisible()) {
+                    m_hovered = false;
                     releasePressedKeys();
                 }
-                syncShortcutInhibit();
+                updatePointerInFrame();
             });
         }
-        syncShortcutInhibit();
+        updatePointerInFrame();
     }
 }
 
 void DesktopItem::keyPressEvent(QKeyEvent* ev) {
+    if (!m_pointerInFrame || m_released) {
+        ev->ignore();
+        return;
+    }
+
     // Shift+Escape releases keyboard/shortcut capture back to the host (matching gliff).
     const Qt::KeyboardModifiers modMask =
         Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier;
     if (ev->key() == Qt::Key_Escape && (ev->modifiers() & modMask) == Qt::ShiftModifier) {
         if (!ev->isAutoRepeat()) {
+            m_released = true;
             releasePressedKeys();
             setFocus(false);
             syncShortcutInhibit();
@@ -770,6 +869,10 @@ void DesktopItem::keyPressEvent(QKeyEvent* ev) {
 }
 
 void DesktopItem::keyReleaseEvent(QKeyEvent* ev) {
+    if (!m_pointerInFrame || m_released) {
+        ev->ignore();
+        return;
+    }
     if (m_backend == QLatin1String("gliff") && m_gliff) {
         if (ev->isAutoRepeat()) {
             ev->accept();
