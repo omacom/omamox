@@ -183,7 +183,8 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickItem(parent) {
             scheduleGliffUpgrade();
             return;
         }
-        if (m_allowFallback && vncAvailable()) {
+        const bool serverMissing = reason.contains(QLatin1String("command not found"), Qt::CaseInsensitive);
+        if ((m_allowFallback || serverMissing) && vncAvailable()) {
             startVnc(reason);
         } else {
             scheduleReconnect(reason);
@@ -326,7 +327,7 @@ void DesktopItem::start(const QVariantMap& spec) {
     m_vncWsUrl = spec.value(QStringLiteral("vncWsUrl")).toString();
     m_vncToken = spec.value(QStringLiteral("vncToken")).toString();
     m_preferVnc = spec.value(QStringLiteral("preferVnc")).toBool();
-    m_allowFallback = true;
+    m_allowFallback = spec.value(QStringLiteral("allowVncFallback"), false).toBool();
     m_pinnedBackend.clear();
     m_reconnectAttempts = 0;
 
@@ -424,11 +425,12 @@ void DesktopItem::pasteClipboard() {
 }
 
 void DesktopItem::scheduleReconnect(const QString& reason) {
-    constexpr int kMaxAutoRetries = 5;
-    static constexpr int kBackoffMs[kMaxAutoRetries] = {1200, 2000, 3000, 4000, 5000};
+    constexpr int kMaxAutoRetries = 25;
+    static constexpr int kBackoffMs[] = {1000, 1500, 2000, 2000, 2500};
 
     if (!m_spec.isEmpty() && (gliffAvailable() || vncAvailable()) && m_reconnectAttempts < kMaxAutoRetries) {
-        const int delayMs = kBackoffMs[m_reconnectAttempts];
+        const int idx = std::min(m_reconnectAttempts, static_cast<int>(std::size(kBackoffMs)) - 1);
+        const int delayMs = kBackoffMs[idx];
         ++m_reconnectAttempts;
         m_frame = QImage();
         m_frameDirty = true;

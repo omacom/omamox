@@ -6,51 +6,25 @@ Rectangle {
 
     property string currentSection: "vm" // "vm" | "settings"
     signal openNewVm()
-    signal openAddHost()
     signal sectionSelected(string section)
 
     color: Theme.surface
-
-    function vmAddressHint(vm) {
-        if (vm.tailscale_dns && vm.tailscale_dns.length > 0) return vm.tailscale_dns
-        if (vm.tailscale_ip && vm.tailscale_ip.length > 0) return vm.tailscale_ip
-        if (vm.network_mode === "bridge" && vm.guest_ips && vm.guest_ips.length > 0) return vm.guest_ips[0]
-        var state = vm.state || ""
-        if (state === "running" || state === "starting") return ""
-        return state
-    }
-
-    // "32C · 40/60 GB · 746 GB free"
-    function hostTelemetry() {
-        if (!App.connected) {
-            return App.connectionError.length > 0 ? App.connectionError : "Disconnected"
-        }
-        var info = App.hostInfo
-        var parts = []
-        if (info.cpu_cores) parts.push(info.cpu_cores + "C")
-        if (info.mem_total_bytes) {
-            var total = App.formatBytes(info.mem_total_bytes)
-            var used = App.formatBytes(info.mem_used_bytes || 0)
-            var unit = total.slice(total.lastIndexOf(" "))
-            parts.push((used.endsWith(unit) ? used.slice(0, -unit.length) : used) + "/" + total)
-        }
-        if (info.disk_free_bytes) parts.push(App.formatBytes(info.disk_free_bytes) + " free")
-        return parts.length > 0 ? parts.join(" · ") : "Connected"
-    }
 
     component NavRow: Rectangle {
         id: nav
 
         property string label: ""
-        property string count: ""
         property bool current: false
         signal clicked()
 
         Layout.fillWidth: true
-        implicitHeight: 30
+        implicitHeight: 32
         radius: 6
-        color: current ? Qt.alpha(Theme.accent, 0.13)
-                       : Qt.alpha(Theme.foreground, navMouse.containsMouse ? 0.05 : 0)
+        color: current
+            ? (Theme.isLight ? Theme.background : Qt.alpha(Theme.foreground, 0.095))
+            : Qt.alpha(Theme.foreground, navMouse.containsMouse ? 0.045 : 0)
+        border.width: current ? 1 : 0
+        border.color: Theme.border
 
         Behavior on color { ColorAnimation { duration: 100 } }
 
@@ -70,17 +44,7 @@ Rectangle {
             font.family: Theme.uiFont
             font.pixelSize: 13
             font.weight: nav.current ? Font.Medium : Font.Normal
-            color: nav.current || navMouse.containsMouse ? Theme.foreground : Qt.alpha(Theme.foreground, 0.75)
-        }
-
-        Text {
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.right: parent.right
-            anchors.rightMargin: 10
-            text: nav.count
-            font.family: Theme.monoFont
-            font.pixelSize: 11
-            color: Theme.muted
+            color: nav.current || navMouse.containsMouse ? Theme.foreground : Qt.alpha(Theme.foreground, 0.72)
         }
     }
 
@@ -89,30 +53,46 @@ Rectangle {
         anchors.rightMargin: 1
         spacing: 0
 
-        // Host row: its hairline continues the main header's across the window
+        // Top header: aligns hairline at y = 47 with VmDetailView's 48px header.
+        // Single host shows "Instances" directly; multiple hosts show the host switcher.
         RowLayout {
             Layout.fillWidth: true
             Layout.preferredHeight: 47
-            Layout.leftMargin: 14
+            Layout.leftMargin: App.hosts.length > 1 ? 12 : 18
             Layout.rightMargin: 8
-            spacing: 2
+            spacing: 4
 
-            OmDot {
-                implicitWidth: 8
-                implicitHeight: 8
-                tone: App.connected ? Theme.green : (App.loading ? Theme.yellow : Theme.red)
-            }
-
+            // Single-host title + quiet count
             Text {
                 visible: App.hosts.length <= 1
-                Layout.fillWidth: true
-                Layout.leftMargin: 6
-                text: App.activeHost.name || "Local"
+                text: "Instances"
                 font.family: Theme.uiFont
                 font.pixelSize: 13
                 font.weight: Font.DemiBold
                 color: Theme.foreground
-                elide: Text.ElideRight
+            }
+
+            Text {
+                visible: App.hosts.length <= 1 && App.vms.length > 0
+                Layout.leftMargin: 2
+                text: App.vms.length
+                font.family: Theme.uiFont
+                font.pixelSize: 12
+                color: Qt.alpha(Theme.foreground, 0.38)
+            }
+
+            Item {
+                visible: App.hosts.length <= 1
+                Layout.fillWidth: true
+            }
+
+            // Multi-host switcher
+            OmDot {
+                visible: App.hosts.length > 1
+                implicitWidth: 7
+                implicitHeight: 7
+                Layout.leftMargin: 2
+                tone: App.connected ? Theme.green : (App.loading ? Theme.yellow : Theme.red)
             }
 
             OmComboBox {
@@ -137,64 +117,6 @@ Rectangle {
             }
 
             OmButton {
-                glyph: "plus"
-                variant: "ghost"
-                muted: true
-                compact: true
-                tip: "Add remote hypervisor"
-                onClicked: sidebar.openAddHost()
-            }
-        }
-
-        OmDivider { Layout.fillWidth: true }
-
-        // Telemetry whisper, level with the terminal session strip
-        Text {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 32
-            Layout.leftMargin: 18
-            Layout.rightMargin: 12
-            text: sidebar.hostTelemetry()
-            verticalAlignment: Text.AlignVCenter
-            font.family: Theme.monoFont
-            font.pixelSize: 11
-            color: (App.connected || App.loading) ? Theme.muted : Theme.red
-            elide: Text.ElideRight
-        }
-
-        // Instances
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.leftMargin: 18
-            Layout.rightMargin: 8
-            Layout.topMargin: 8
-            Layout.bottomMargin: 4
-            spacing: 6
-
-            Text {
-                text: "INSTANCES"
-                font.family: Theme.uiFont
-                font.pixelSize: 11
-                font.weight: Font.DemiBold
-                font.letterSpacing: 0.6
-                color: Theme.muted
-            }
-
-            Text {
-                Layout.fillWidth: true
-                visible: App.vms.length > 0
-                text: App.vms.length
-                font.family: Theme.monoFont
-                font.pixelSize: 11
-                color: Qt.alpha(Theme.foreground, 0.3)
-            }
-
-            Item {
-                Layout.fillWidth: true
-                visible: App.vms.length === 0
-            }
-
-            OmButton {
                 text: "New"
                 glyph: "plus"
                 variant: "ghost"
@@ -202,11 +124,60 @@ Rectangle {
                 compact: true
                 spacing: 3
                 enabled: App.connected
-                tip: "New virtual machine"
+                tip: "New instance"
                 onClicked: sidebar.openNewVm()
             }
         }
 
+        OmDivider { Layout.fillWidth: true }
+
+        // Conditional offline banner (0px when connected or loading)
+        Rectangle {
+            visible: !App.connected && !App.loading
+            Layout.fillWidth: true
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.topMargin: 8
+            implicitHeight: 32
+            radius: 6
+            color: Qt.alpha(Theme.red, 0.10)
+            border.width: 1
+            border.color: Qt.alpha(Theme.red, 0.22)
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 4
+                spacing: 8
+
+                OmDot {
+                    implicitWidth: 6
+                    implicitHeight: 6
+                    tone: Theme.red
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: App.connectionError.length > 0 ? App.connectionError : "Hypervisor offline"
+                    font.family: Theme.uiFont
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                    color: Theme.red
+                    elide: Text.ElideRight
+                }
+
+                OmButton {
+                    glyph: "refresh"
+                    variant: "ghost"
+                    compact: true
+                    muted: true
+                    tip: "Retry connection"
+                    onClicked: App.refreshAll()
+                }
+            }
+        }
+
+        // Instances list
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -216,20 +187,37 @@ Rectangle {
                 anchors.fill: parent
                 anchors.leftMargin: 8
                 anchors.rightMargin: 8
+                topMargin: 8
+                bottomMargin: 8
                 clip: true
                 spacing: 2
                 model: App.vms
 
                 delegate: Rectangle {
+                    id: vmRow
+
                     required property var modelData
                     readonly property bool isSelected: sidebar.currentSection === "vm" && App.selectedVmName === modelData.name
-                    readonly property string addressHint: sidebar.vmAddressHint(modelData)
+                    readonly property string vmState: modelData.state || "stopped"
+                    readonly property bool isStopped: vmState === "stopped"
+                    readonly property bool isTransitional: vmState === "starting" || vmState === "stopping"
+                    readonly property string trailText: {
+                        if (vmState === "starting") return "starting"
+                        if (vmState === "stopping") return "stopping"
+                        if (vmState === "paused") return "paused"
+                        if (vmState === "error") return "error"
+                        if (modelData.ephemeral === true) return "scratch"
+                        return ""
+                    }
 
                     width: vmList.width
-                    height: addressHint.length > 0 ? 46 : 36
+                    height: 34
                     radius: 6
-                    color: isSelected ? Qt.alpha(Theme.accent, 0.13)
-                                      : Qt.alpha(Theme.foreground, vmRowMouse.containsMouse ? 0.05 : 0)
+                    color: isSelected
+                        ? (Theme.isLight ? Theme.background : Qt.alpha(Theme.foreground, 0.095))
+                        : (vmRowMouse.containsMouse ? Qt.alpha(Theme.foreground, 0.045) : "transparent")
+                    border.width: isSelected ? 1 : 0
+                    border.color: Theme.border
 
                     Behavior on color { ColorAnimation { duration: 100 } }
 
@@ -246,47 +234,49 @@ Rectangle {
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 11
+                        anchors.leftMargin: 10
                         anchors.rightMargin: 10
-                        spacing: 10
+                        spacing: 9
 
-                        OmDot { status: modelData.state || "stopped" }
+                        OmDot {
+                            status: vmRow.vmState
+                            implicitWidth: 7
+                            implicitHeight: 7
+                            antialiasing: true
+                            color: vmRow.isStopped ? "transparent" : tone
+                            border.width: vmRow.isStopped ? 1.5 : 0
+                            border.color: Qt.alpha(Theme.foreground, vmRow.isSelected ? 0.42 : 0.28)
+                            opacity: 1.0
 
-                        ColumnLayout {
+                            SequentialAnimation on opacity {
+                                running: vmRow.isTransitional
+                                loops: Animation.Infinite
+                                NumberAnimation { from: 1.0; to: 0.3; duration: 650; easing.type: Easing.InOutSine }
+                                NumberAnimation { from: 0.3; to: 1.0; duration: 650; easing.type: Easing.InOutSine }
+                            }
+                        }
+
+                        Text {
                             Layout.fillWidth: true
-                            spacing: 2
+                            text: modelData.name
+                            font.family: Theme.uiFont
+                            font.pixelSize: 13
+                            font.weight: (vmRow.isSelected || !vmRow.isStopped) ? Font.Medium : Font.Normal
+                            color: (vmRow.isSelected || !vmRow.isStopped || vmRowMouse.containsMouse)
+                                ? Theme.foreground
+                                : Qt.alpha(Theme.foreground, 0.62)
+                            elide: Text.ElideRight
+                        }
 
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 6
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: modelData.name
-                                    font.family: Theme.uiFont
-                                    font.pixelSize: 13
-                                    font.weight: Font.Medium
-                                    color: Theme.foreground
-                                    elide: Text.ElideRight
-                                }
-
-                                Text {
-                                    text: (modelData.preset || modelData.mode || "").toLowerCase()
-                                    font.family: Theme.monoFont
-                                    font.pixelSize: 10
-                                    color: Theme.muted
-                                }
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                visible: addressHint.length > 0
-                                text: addressHint
-                                font.family: Theme.monoFont
-                                font.pixelSize: 11
-                                color: Theme.muted
-                                elide: Text.ElideRight
-                            }
+                        Text {
+                            visible: vmRow.trailText.length > 0
+                            text: vmRow.trailText
+                            font.family: Theme.uiFont
+                            font.pixelSize: 11
+                            font.weight: vmRow.trailText === "scratch" ? Font.Normal : Font.Medium
+                            color: vmRow.vmState === "error"
+                                ? Theme.red
+                                : (vmRow.trailText === "scratch" ? Theme.muted : Theme.yellow)
                         }
                     }
                 }
@@ -295,8 +285,8 @@ Rectangle {
             Text {
                 anchors.centerIn: parent
                 width: parent.width - 40
-                visible: App.vms.length === 0
-                text: App.connected ? "No instances yet" : "Not connected to a host"
+                visible: App.vms.length === 0 && (App.connected || App.loading)
+                text: App.connected ? "No instances yet" : "Connecting…"
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
                 font.family: Theme.uiFont
@@ -307,7 +297,7 @@ Rectangle {
 
         OmDivider { Layout.fillWidth: true }
 
-        // Navigation
+        // Footer
         ColumnLayout {
             Layout.fillWidth: true
             Layout.margins: 8

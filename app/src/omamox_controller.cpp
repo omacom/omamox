@@ -1868,6 +1868,7 @@ QVariantMap OmamoxController::desktopSpec(const QString& vmName) const {
     const bool isHeadless = vm.value(QStringLiteral("headless")).toBool();
     const bool isoOnly = !vm.value(QStringLiteral("iso")).toString().isEmpty() && vm.value(QStringLiteral("image")).toString().isEmpty();
     out.insert(QStringLiteral("preferVnc"), !isHeadless && (isWindows || isoOnly));
+    out.insert(QStringLiteral("allowVncFallback"), !isHeadless && (isWindows || isoOnly));
     out.insert(QStringLiteral("headless"), isHeadless);
 
     // 1. Gliff over SSH (ssh -T ... gliff-server --stdio --headless) when guest can run Hyprland

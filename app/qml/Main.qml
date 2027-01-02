@@ -49,7 +49,6 @@ ApplicationWindow {
             Layout.fillHeight: true
             currentSection: win.currentSection
             onOpenNewVm: newVmDialog.openWithDefaults("", "base")
-            onOpenAddHost: hostDialog.openAdd()
             onSectionSelected: function(sec) {
                 win.currentSection = sec
             }
