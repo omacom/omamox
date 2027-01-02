@@ -20,7 +20,7 @@ ColumnLayout {
     readonly property bool animated: isConnecting || isStandby || isPaused
 
     property int frame: 0
-    property double startedAt: 0
+    property double startedAt: Date.now()
     property string elapsedText: "0.0s"
 
     readonly property var fullLogo: [
@@ -43,14 +43,23 @@ ColumnLayout {
 
     spacing: 18
 
-    onModeChanged: {
+    function resetClock() {
         frame = 0
-        if (isConnecting) {
-            startedAt = Date.now()
-            elapsedText = "0.0s"
-        }
+        startedAt = Date.now()
+        elapsedText = "0.0s"
+    }
+
+    onModeChanged: {
+        if (isConnecting) resetClock()
+        else frame = 0
         logoCanvas.requestPaint()
         waveCanvas.requestPaint()
+    }
+
+    onVisibleChanged: {
+        if (visible && isConnecting) {
+            resetClock()
+        }
     }
 
     Connections {
@@ -68,6 +77,7 @@ ColumnLayout {
         onTriggered: {
             splash.frame += 1
             if (splash.isConnecting) {
+                if (splash.startedAt <= 0) splash.startedAt = Date.now()
                 var secs = Math.max(0, (Date.now() - splash.startedAt) / 1000.0)
                 splash.elapsedText = secs.toFixed(1) + "s"
             }
