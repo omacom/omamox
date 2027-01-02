@@ -1871,7 +1871,9 @@ QVariantMap OmamoxController::desktopSpec(const QString& vmName) const {
     out.insert(QStringLiteral("allowVncFallback"), !isHeadless && (isWindows || isoOnly));
     out.insert(QStringLiteral("headless"), isHeadless);
 
-    // 1. Gliff over SSH (ssh -T ... gliff-server --stdio --headless) when guest can run Hyprland
+    // 1. Gliff over SSH (ssh -T ... gliff-server --stdio) when guest can run Hyprland
+    //    Uses default --output auto to mirror the VM's existing screen (e.g. 1080p Virtual-1)
+    //    without attaching a second monitor, falling back to headless only if no monitor exists.
     if (!isWindows) {
         if (host.isRemoteSsh()) {
             const QString remoteCmd = QStringLiteral(
@@ -1879,7 +1881,7 @@ QVariantMap OmamoxController::desktopSpec(const QString& vmName) const {
                 "-o ControlMaster=no -o ControlPath=none -o ConnectTimeout=4 "
                 "-F \"${HOME}/.local/share/omamox/ssh_config\" "
                 "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
-                "%1 'gliff-server --stdio --headless'")
+                "%1 'gliff-server --stdio'")
                 .arg(shellArg(QStringLiteral("omamox-%1").arg(vmName)));
             out.insert(QStringLiteral("gliffProgram"), QStringLiteral("ssh"));
             out.insert(QStringLiteral("gliffArgs"), QStringList{
@@ -1901,7 +1903,7 @@ QVariantMap OmamoxController::desktopSpec(const QString& vmName) const {
                     out.insert(QStringLiteral("gliffArgs"), QStringList{
                         QStringLiteral("ssh"),
                         QStringLiteral("%1@%2").arg(t.user, t.tailscaleHost),
-                        QStringLiteral("gliff-server --stdio --headless"),
+                        QStringLiteral("gliff-server --stdio"),
                     });
                 } else {
                     out.insert(QStringLiteral("gliffProgram"), QStringLiteral("ssh"));
@@ -1916,7 +1918,7 @@ QVariantMap OmamoxController::desktopSpec(const QString& vmName) const {
                         QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=15"),
                         QStringLiteral("-o"), QStringLiteral("StrictHostKeyChecking=accept-new"),
                         QStringLiteral("%1@%2").arg(t.user, t.tailscaleHost),
-                        QStringLiteral("gliff-server --stdio --headless"),
+                        QStringLiteral("gliff-server --stdio"),
                     });
                 }
             }
@@ -1938,7 +1940,7 @@ QVariantMap OmamoxController::desktopSpec(const QString& vmName) const {
                  << QStringLiteral("-o") << QStringLiteral("StrictHostKeyChecking=no")
                  << QStringLiteral("-o") << QStringLiteral("UserKnownHostsFile=/dev/null")
                  << QStringLiteral("omamox-%1").arg(vmName)
-                 << QStringLiteral("gliff-server --stdio --headless");
+                 << QStringLiteral("gliff-server --stdio");
             out.insert(QStringLiteral("gliffProgram"), QStringLiteral("ssh"));
             out.insert(QStringLiteral("gliffArgs"), args);
         }

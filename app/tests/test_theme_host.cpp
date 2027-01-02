@@ -549,7 +549,8 @@ private slots:
         QVERIFY(gliffArgs.contains(QStringLiteral("IPQoS=lowdelay")));
         QCOMPARE(gliffArgs[gliffArgs.size() - 2], QStringLiteral("dhh@mbu-fd"));
         QVERIFY(gliffArgs.last().contains(QStringLiteral("omamox-dev-box")));
-        QVERIFY(gliffArgs.last().contains(QStringLiteral("gliff-server --stdio --headless")));
+        QVERIFY(gliffArgs.last().contains(QStringLiteral("gliff-server --stdio")));
+        QVERIFY(!gliffArgs.last().contains(QStringLiteral("--headless")));
 
         // Verify SSH probe error reporting strips benign host-key warning
         const QString failSsh = tmp.filePath(QStringLiteral("fail-ssh.sh"));

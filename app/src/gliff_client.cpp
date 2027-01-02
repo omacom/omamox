@@ -222,15 +222,14 @@ void GliffClient::sendResize(int width, int height, float scale) {
     int targetH = m_reqHeight;
     float targetScale = m_reqScale;
 
-    // On software-encoded CPU servers (VMs without VA-API), huge HiDPI sizes
-    // like 2500x3200 exceed OpenH264's 3840x2160 cap (causing letterboxing) and
-    // peg guest llvmpipe + CPU encoding to ~20 fps. Pick the highest clean
-    // HiDPI scale that fits both a ~3.15M pixel budget and OpenH264's 3840x2160
-    // bounds while keeping full native HiDPI on GPU-accelerated servers.
-    constexpr int64_t kMaxCpuPixels = 3150000LL;
+    // On headless CPU-encoded servers (VMs without VA-API), cap to a 1080p
+    // pixel budget (~2.07M px) so OpenH264 + llvmpipe stay at 60 fps. Mirrored
+    // outputs keep their native resolution (e.g. 1920x1080) and only scale down
+    // if the pane itself is smaller than the mirrored monitor.
+    constexpr int64_t kMaxCpuPixels = 1920LL * 1080LL;
     constexpr int kMaxCpuWidth = 3840;
     constexpr int kMaxCpuHeight = 2160;
-    if (m_serverPipeline == 1) {
+    if (m_headless.load(std::memory_order_acquire) && m_serverPipeline == 1) {
         const double logW = std::max(320.0, targetW / static_cast<double>(targetScale));
         const double logH = std::max(240.0, targetH / static_cast<double>(targetScale));
         const bool exceeds =

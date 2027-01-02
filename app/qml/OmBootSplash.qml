@@ -20,8 +20,6 @@ ColumnLayout {
     readonly property bool animated: isConnecting || isStandby || isPaused
 
     property int frame: 0
-    property double startedAt: Date.now()
-    property string elapsedText: "0.0s"
 
     readonly property var fullLogo: [
         "                 ▄▄▄                                                             ",
@@ -42,21 +40,14 @@ ColumnLayout {
 
     spacing: 18
 
-    function resetClock() {
-        frame = 0
-        startedAt = Date.now()
-        elapsedText = "0.0s"
-    }
-
     onModeChanged: {
-        if (isConnecting) resetClock()
-        else frame = 0
+        frame = 0
         logoCanvas.requestPaint()
     }
 
     onVisibleChanged: {
         if (visible && isConnecting) {
-            resetClock()
+            frame = 0
         }
     }
 
@@ -73,11 +64,6 @@ ColumnLayout {
         running: splash.animated && splash.visible
         onTriggered: {
             splash.frame += 1
-            if (splash.isConnecting) {
-                if (splash.startedAt <= 0) splash.startedAt = Date.now()
-                var secs = Math.max(0, (Date.now() - splash.startedAt) / 1000.0)
-                splash.elapsedText = secs.toFixed(1) + "s"
-            }
             logoCanvas.requestPaint()
         }
     }
@@ -186,23 +172,12 @@ ColumnLayout {
         }
     }
 
-    RowLayout {
+    Text {
         Layout.alignment: Qt.AlignHCenter
         visible: splash.isConnecting
-        spacing: 10
-
-        Text {
-            text: splash.label
-            font.family: Theme.monoFont
-            font.pixelSize: 13
-            color: Theme.foreground
-        }
-
-        Text {
-            text: splash.elapsedText
-            font.family: Theme.monoFont
-            font.pixelSize: 13
-            color: Theme.muted
-        }
+        text: splash.label
+        font.family: Theme.monoFont
+        font.pixelSize: 13
+        color: Theme.foreground
     }
 }
