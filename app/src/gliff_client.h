@@ -113,6 +113,7 @@ private:
 
     AVCodecContext* m_avCtx = nullptr;
     AVFrame* m_avFrame = nullptr;
+    AVFrame* m_decodedFrame = nullptr;
     AVPacket* m_avPkt = nullptr;
     SwsContext* m_swsCtx = nullptr;
     int m_swsSrcW = 0;

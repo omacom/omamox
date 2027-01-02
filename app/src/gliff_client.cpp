@@ -543,8 +543,9 @@ bool GliffClient::initH264Decoder(const QByteArray& extradata) {
     }
 
     m_avFrame = av_frame_alloc();
+    m_decodedFrame = av_frame_alloc();
     m_avPkt = av_packet_alloc();
-    if (!m_avFrame || !m_avPkt) {
+    if (!m_avFrame || !m_decodedFrame || !m_avPkt) {
         destroyDecoder();
         return false;
     }
@@ -568,6 +569,9 @@ void GliffClient::destroyDecoder() {
     }
     if (m_avFrame) {
         av_frame_free(&m_avFrame);
+    }
+    if (m_decodedFrame) {
+        av_frame_free(&m_decodedFrame);
     }
     if (m_avCtx) {
         avcodec_free_context(&m_avCtx);
@@ -598,42 +602,44 @@ bool GliffClient::decodeH264Packet(const QByteArray& bitstream) {
 
     bool decoded = false;
     while (avcodec_receive_frame(m_avCtx, m_avFrame) == 0) {
+        av_frame_unref(m_decodedFrame);
+        av_frame_move_ref(m_decodedFrame, m_avFrame);
         decoded = true;
     }
     return decoded;
 }
 
 bool GliffClient::convertCurrentAvFrame(QImage* outImage) {
-    if (!m_avFrame || m_avFrame->width <= 0 || m_avFrame->height <= 0) return false;
+    if (!m_decodedFrame || m_decodedFrame->width <= 0 || m_decodedFrame->height <= 0) return false;
 
-    const int w = m_streamWidth > 0 ? std::min(m_streamWidth, m_avFrame->width) : m_avFrame->width;
-    const int h = m_streamHeight > 0 ? std::min(m_streamHeight, m_avFrame->height) : m_avFrame->height;
+    const int w = m_streamWidth > 0 ? std::min(m_streamWidth, m_decodedFrame->width) : m_decodedFrame->width;
+    const int h = m_streamHeight > 0 ? std::min(m_streamHeight, m_decodedFrame->height) : m_decodedFrame->height;
     if (w <= 0 || h <= 0) return false;
 
-    if (!m_swsCtx || m_swsSrcW != m_avFrame->width || m_swsSrcH != m_avFrame->height || m_swsSrcFmt != m_avFrame->format) {
+    if (!m_swsCtx || m_swsSrcW != m_decodedFrame->width || m_swsSrcH != m_decodedFrame->height || m_swsSrcFmt != m_decodedFrame->format) {
         if (m_swsCtx) sws_freeContext(m_swsCtx);
         // 1:1 color conversion (no spatial scaling): SWS_POINT uses FFmpeg's SIMD YUV->BGRA fast path.
         m_swsCtx = sws_getContext(
-            m_avFrame->width, m_avFrame->height, static_cast<AVPixelFormat>(m_avFrame->format),
-            m_avFrame->width, m_avFrame->height, AV_PIX_FMT_BGRA,
+            m_decodedFrame->width, m_decodedFrame->height, static_cast<AVPixelFormat>(m_decodedFrame->format),
+            m_decodedFrame->width, m_decodedFrame->height, AV_PIX_FMT_BGRA,
             SWS_POINT, nullptr, nullptr, nullptr);
-        m_swsSrcW = m_avFrame->width;
-        m_swsSrcH = m_avFrame->height;
-        m_swsSrcFmt = m_avFrame->format;
+        m_swsSrcW = m_decodedFrame->width;
+        m_swsSrcH = m_decodedFrame->height;
+        m_swsSrcFmt = m_decodedFrame->format;
     }
     if (!m_swsCtx) return false;
 
     // Reuse a 3-slot ring buffer when detached so we don't malloc 8-16 MB every frame.
     m_frameRingIdx = (m_frameRingIdx + 1) % 3;
     QImage& slot = m_frameRing[m_frameRingIdx];
-    if (slot.width() != m_avFrame->width || slot.height() != m_avFrame->height ||
+    if (slot.width() != m_decodedFrame->width || slot.height() != m_decodedFrame->height ||
         slot.format() != QImage::Format_RGB32 || !slot.isDetached()) {
-        slot = QImage(m_avFrame->width, m_avFrame->height, QImage::Format_RGB32);
+        slot = QImage(m_decodedFrame->width, m_decodedFrame->height, QImage::Format_RGB32);
     }
 
     uint8_t* dstData[4] = { slot.bits(), nullptr, nullptr, nullptr };
     int dstLinesize[4] = { static_cast<int>(slot.bytesPerLine()), 0, 0, 0 };
-    sws_scale(m_swsCtx, m_avFrame->data, m_avFrame->linesize, 0, m_avFrame->height, dstData, dstLinesize);
+    sws_scale(m_swsCtx, m_decodedFrame->data, m_decodedFrame->linesize, 0, m_decodedFrame->height, dstData, dstLinesize);
 
     *outImage = (w == slot.width() && h == slot.height()) ? slot : slot.copy(0, 0, w, h);
     return true;
