@@ -1406,9 +1406,6 @@ func cmdRemove(client *api.Client, args []string) error {
 	if (vm.State == model.StateRunning || vm.State == model.StatePaused || vm.State == model.StateStarting) && !*force {
 		return fmt.Errorf("instance %q is %s (stop it first with 'omamox stop %s' or pass --force)", name, vm.State, name)
 	}
-	if *force {
-		_, _ = client.StopVM(name, true)
-	}
 	if err := client.DeleteVM(name); err != nil {
 		return err
 	}

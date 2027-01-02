@@ -967,9 +967,8 @@ func (s *Server) handleVMSSHReady(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDeleteVM(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if queryBool(r, "force") {
-		_, _ = s.mgr.StopVM(name, true)
-	}
+	// DeleteVM stops the guest under the same lock. A separate stop would
+	// already remove a disposable VM before the delete runs.
 	writeResult(w, http.StatusOK, map[string]any{"ok": true, "deleted": name}, s.mgr.DeleteVM(name))
 }
 
