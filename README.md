@@ -11,7 +11,7 @@ Run Omamox on your daily-driver **Omarchy** desktop as a personal workstation hy
 - **Single Go binary, zero external Go deps**: Daemon, CLI, WebSocket server, Linux PTY bridge, NoCloud ISO9660 generator, Ed25519 SSH key manager, pure-Go QR & PPM→PNG encoder, stdio MCP server, live Omarchy theme sync, and offline Web UI compiled into one `omamox` binary (`x86_64` & `aarch64`).
 - **Native Qt6 Desktop App (`omamox-app`)**: GPU-accelerated embedded terminal (`libghostty-vt`), embedded **Screen** view (native **Gliff** H.264 stream with automatic QEMU VNC fallback), collapsible right-side **Agent Chat drawer** (Claude Code, Codex, Antigravity, OpenCode, Pi, Local), multi-host switcher, live dark/light Omarchy theme sync, and **hold `Alt`** in New VM to launch disposable instances.
 - **Omarchy Cloud Tiny & Full**: Pulls nightly `omarchy-cloud` (`x86_64` & `aarch64`) straight from `nightly.omarchy.org` with SHA-256 verification. Defaults to lean **Tiny** (~350 MB idle) in sudoless mode, or switch to **Full (Quickshell)** with `--full` (or live inside the guest via `omarchy system tiny off`).
-- **Instant Scratch VMs & Warm Standby**: Keep a pre-booted, paused Tiny standby ready for <1s disposable launches from the CLI (`omamox run --rm`, `omamox run --rm --control`) or the native Omarchy bar panel.
+- **Instant Scratch VMs & Warm Standby**: Keep a pre-booted, paused Tiny standby ready for <1s disposable launches from the CLI (`omamox run --rm`, `omamox run --rm --control`) or the desktop app.
 - **Complete Agentic Driving (CLI & MCP)**: Built-in stdio MCP server (`omamox mcp [--vm <name>]`), `omamox agent <vm>`, QEMU Guest Agent `exec` and `file read|write`, QMP `screenshot`, `click`/`mouse`, `send-key`, `type`, `wait`, `logs`, and H.264 MP4 display recording (`omamox record`).
 - **Shared DevBox Isolation**: Network isolation (`--isolate-network`), zero-secret Tailscale OAuth minting, Pure Tailscale SSH (`--pure-tailscale-ssh` / `--no-ssh-forward`), `--no-accept-routes`, host-wide defaults, and named remote hosts (`--host`).
 - **Templates, Shareable Markdown Recipes & Fleet Ops**: Seal VMs into Layer-2 base templates (`omamox template save`), launch repeatable setups from single-file Markdown recipes (`omamox recipe`), and run parallel updates across hosts (`omamox fleet update --snapshot-before`).
@@ -21,10 +21,6 @@ Run Omamox on your daily-driver **Omarchy** desktop as a personal workstation hy
 | Embedded Screen (Gliff / VNC) | Light Theme + Agent Chat |
 |---|---|
 | ![Embedded Screen](docs/screenshots/app-screen.png) | ![Light Theme](docs/screenshots/app-agent-light.png) |
-
-| Streamlined New VM | Omarchy Bar Panel |
-|---|---|
-| ![New VM Dialog](docs/screenshots/app-new-vm.png) | ![Omarchy Bar Panel](docs/screenshots/bar-panel.png) |
 
 ## Personal Workstation
 
@@ -46,7 +42,7 @@ omamox run --rm              # SSH terminal
 omamox run --rm --control    # Native desktop via Gliff
 ```
 
-Every `omamox` subcommand is also available natively as **`omarchy vm ...`** via the `omarchy-vm` wrapper, and the native Quickshell Omarchy bar panel lives in [`packaging/omarchy-panel/`](packaging/omarchy-panel/).
+Every `omamox` subcommand is also available natively as **`omarchy vm ...`** via the `omarchy-vm` wrapper.
 
 **TCP authentication is enabled automatically** with a `0600` token at `~/.local/share/omamox/keys/api.token` to protect the host against QEMU guest loopback access (`10.0.2.2`) and DNS rebinding. Local CLI commands use the Unix socket (`omamoxd.sock`) with zero prompts; `omamox open` auto-unlocks the browser.
 
