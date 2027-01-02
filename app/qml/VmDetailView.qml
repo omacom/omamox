@@ -621,17 +621,30 @@ Item {
                         color: Theme.background
                     }
 
+                    OmBootSplash {
+                        id: terminalSplash
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.verticalCenterOffset: -36
+                        mode: terminalTab.isConnecting
+                            ? "connecting"
+                            : (root.isPaused ? "paused" : "standby")
+                        maxWidth: Math.max(324, terminalOverlay.width - 96)
+                    }
+
                     ColumnLayout {
-                        anchors.centerIn: parent
+                        anchors.top: terminalSplash.bottom
+                        anchors.topMargin: 20
+                        anchors.horizontalCenter: parent.horizontalCenter
                         spacing: 18
 
-                        OmBootSplash {
+                        Text {
                             Layout.alignment: Qt.AlignHCenter
-                            mode: terminalTab.isConnecting
-                                ? "connecting"
-                                : (root.isPaused ? "paused" : "standby")
-                            label: "Connecting to " + (vm.name || "terminal")
-                            maxWidth: Math.max(324, terminalOverlay.width - 96)
+                            visible: terminalTab.isConnecting
+                            text: "Connecting to " + (vm.name || "terminal")
+                            font.family: Theme.monoFont
+                            font.pixelSize: 13
+                            color: Theme.foreground
                         }
 
                         RowLayout {
@@ -772,19 +785,32 @@ Item {
                         color: Theme.background
                     }
 
+                    OmBootSplash {
+                        id: screenSplash
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.verticalCenterOffset: -36
+                        mode: screenTab.isError
+                            ? "error"
+                            : (screenTab.isConnecting
+                                ? "connecting"
+                                : (root.isPaused ? "paused" : "standby"))
+                        maxWidth: Math.max(324, screenOverlay.width - 96)
+                    }
+
                     ColumnLayout {
-                        anchors.centerIn: parent
+                        anchors.top: screenSplash.bottom
+                        anchors.topMargin: 20
+                        anchors.horizontalCenter: parent.horizontalCenter
                         spacing: 18
 
-                        OmBootSplash {
+                        Text {
                             Layout.alignment: Qt.AlignHCenter
-                            mode: screenTab.isError
-                                ? "error"
-                                : (screenTab.isConnecting
-                                    ? "connecting"
-                                    : (root.isPaused ? "paused" : "standby"))
-                            label: "Connecting to " + (vm.name || "screen")
-                            maxWidth: Math.max(324, screenOverlay.width - 96)
+                            visible: screenTab.isConnecting
+                            text: "Connecting to " + (vm.name || "screen")
+                            font.family: Theme.monoFont
+                            font.pixelSize: 13
+                            color: Theme.foreground
                         }
 
                         ColumnLayout {
