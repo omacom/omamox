@@ -35,7 +35,6 @@ ColumnLayout {
         " ▀█████▀    ▀█   ███   █▀   ███   █▀   ███   ███  ███████▀   ███   █▀    ▀█████▀ ",
         "                                       ███   █▀                                  "
     ]
-    readonly property var spinnerFrames: ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
     readonly property int logoCols: 81
     readonly property int logoRows: 10
     readonly property real cellW: Math.max(4, Math.min(7, Math.floor(Math.max(324, maxWidth - 32) / logoCols)))
@@ -53,7 +52,6 @@ ColumnLayout {
         if (isConnecting) resetClock()
         else frame = 0
         logoCanvas.requestPaint()
-        waveCanvas.requestPaint()
     }
 
     onVisibleChanged: {
@@ -66,7 +64,6 @@ ColumnLayout {
         target: Theme
         function onThemeChanged() {
             logoCanvas.requestPaint()
-            waveCanvas.requestPaint()
         }
     }
 
@@ -82,7 +79,6 @@ ColumnLayout {
                 splash.elapsedText = secs.toFixed(1) + "s"
             }
             logoCanvas.requestPaint()
-            if (splash.isConnecting) waveCanvas.requestPaint()
         }
     }
 
@@ -190,55 +186,10 @@ ColumnLayout {
         }
     }
 
-    // Symmetric display sync-pulse equalizer bar (connecting state only)
-    Canvas {
-        id: waveCanvas
-        Layout.alignment: Qt.AlignHCenter
-        visible: splash.isConnecting
-        implicitWidth: Math.min(280, logoCanvas.implicitWidth * 0.48)
-        implicitHeight: 16
-        onWidthChanged: requestPaint()
-
-        onPaint: {
-            var ctx = getContext("2d")
-            ctx.clearRect(0, 0, width, height)
-            if (!splash.isConnecting) return
-
-            var cy = height * 0.5
-            var bars = 29
-            var mid = (bars - 1) * 0.5
-            var step = width / bars
-            var bw = Math.max(2, step * 0.48)
-            var t = splash.frame * 0.24
-
-            for (var i = 0; i < bars; ++i) {
-                var dist = Math.abs(i - mid)
-                var env = Math.max(0.12, 1.0 - (dist / (mid + 1.5)))
-                var wave = 0.5 + 0.5 * Math.sin(t - dist * 0.55)
-                var amp = env * wave
-                var bh = Math.max(2, amp * (height - 2))
-                var x = i * step + (step - bw) * 0.5
-
-                if (amp > 0.72) ctx.fillStyle = Theme.accent
-                else if (amp > 0.42) ctx.fillStyle = Theme.cyan
-                else ctx.fillStyle = Qt.alpha(Theme.foreground, Theme.isLight ? 0.26 : 0.22)
-
-                ctx.fillRect(x, cy - bh * 0.5, bw, bh)
-            }
-        }
-    }
-
     RowLayout {
         Layout.alignment: Qt.AlignHCenter
         visible: splash.isConnecting
         spacing: 10
-
-        Text {
-            text: splash.spinnerFrames[splash.frame % splash.spinnerFrames.length]
-            font.family: Theme.monoFont
-            font.pixelSize: 13
-            color: Theme.accent
-        }
 
         Text {
             text: splash.label
