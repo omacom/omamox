@@ -6,10 +6,12 @@
 #include <QGuiApplication>
 #include <QHoverEvent>
 #include <QKeyEvent>
+#include <QMetaObject>
 #include <QMouseEvent>
-#include <QPainter>
 #include <QPixmap>
 #include <QQuickWindow>
+#include <QSGSimpleRectNode>
+#include <QSGSimpleTextureNode>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -87,23 +89,26 @@ uint32_t qtButtonToLinux(Qt::MouseButton btn) {
 
 } // namespace
 
-DesktopItem::DesktopItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
+DesktopItem::DesktopItem(QQuickItem* parent) : QQuickItem(parent) {
     setAcceptedMouseButtons(Qt::AllButtons);
     setAcceptHoverEvents(true);
+    setFlag(ItemHasContents, true);
     setFlag(ItemAcceptsInputMethod, false);
     setActiveFocusOnTab(true);
-    setOpaquePainting(true);
+
+    m_gliff = new GliffClient();
+    m_gliff->moveToThread(&m_gliffThread);
+    connect(&m_gliffThread, &QThread::finished, m_gliff, &QObject::deleteLater);
+    m_gliffThread.start();
 
     m_resizeTimer.setSingleShot(true);
-    m_resizeTimer.setInterval(120);
-    connect(&m_resizeTimer, &QTimer::timeout, this, [this]() {
-        if (m_backend == QLatin1String("gliff") && m_gliff.isConnected() && width() >= 320 && height() >= 240) {
-            const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
-            m_gliff.sendResize(static_cast<int>(std::round(width() * dpr)),
-                               static_cast<int>(std::round(height() * dpr)),
-                               static_cast<float>(dpr));
-        }
-    });
+    m_resizeTimer.setInterval(80);
+    connect(&m_resizeTimer, &QTimer::timeout, this, &DesktopItem::sendGliffResizeNow);
+
+    m_pointerClock.start();
+    m_pointerFlushTimer.setSingleShot(true);
+    m_pointerFlushTimer.setInterval(8);
+    connect(&m_pointerFlushTimer, &QTimer::timeout, this, &DesktopItem::flushPendingPointerMotion);
 
     m_reconnectTimer.setSingleShot(true);
     connect(&m_reconnectTimer, &QTimer::timeout, this, [this]() {
@@ -131,7 +136,8 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
         startGliff(true);
     });
 
-    connect(&m_gliff, &GliffClient::connected, this, [this](const QString& info) {
+    connect(m_gliff, &GliffClient::connected, this, [this](quint64 gen, const QString& info) {
+        if (gen != m_gliffGen) return;
         m_reconnectTimer.stop();
         m_gliffUpgradeTimer.stop();
         m_reconnectAttempts = 0;
@@ -146,21 +152,31 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
         }
         setState(QStringLiteral("gliff"), info);
         applyGliffCursor(QImage(), QPoint());
-    });
-    connect(&m_gliff, &GliffClient::frameReady, this, [this](const QImage& img) {
+        sendGliffResizeNow();
+    }, Qt::QueuedConnection);
+
+    connect(m_gliff, &GliffClient::frameAvailable, this, [this](quint64 gen) {
+        if (gen != m_gliffGen) return;
+        const QImage img = m_gliff->takeLatestFrame();
+        if (img.isNull()) return;
         const bool had = !m_frame.isNull();
         m_frame = img;
+        m_frameDirty = true;
         update();
-        if (had != !m_frame.isNull()) {
+        if (!had) {
             emit stateChanged();
             syncShortcutInhibit();
         }
-    });
-    connect(&m_gliff, &GliffClient::cursorChanged, this,
-            [this](const QImage& shape, const QPoint& hotspot) {
+    }, Qt::QueuedConnection);
+
+    connect(m_gliff, &GliffClient::cursorChanged, this,
+            [this](quint64 gen, const QImage& shape, const QPoint& hotspot) {
+        if (gen != m_gliffGen) return;
         applyGliffCursor(shape, hotspot);
-    });
-    connect(&m_gliff, &GliffClient::failed, this, [this](const QString& reason) {
+    }, Qt::QueuedConnection);
+
+    connect(m_gliff, &GliffClient::failed, this, [this](quint64 gen, const QString& reason) {
+        if (gen != m_gliffGen) return;
         m_pressedGliffKeys.clear();
         if (m_gliffUpgradeProbing) {
             m_gliffUpgradeProbing = false;
@@ -172,7 +188,7 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
         } else {
             scheduleReconnect(reason);
         }
-    });
+    }, Qt::QueuedConnection);
 
     connect(&m_vnc, &VncClient::connected, this, [this](const QString& info) {
         m_reconnectTimer.stop();
@@ -184,6 +200,7 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
         if (m_backend == QLatin1String("gliff")) return;
         const bool had = !m_frame.isNull();
         m_frame = img;
+        m_frameDirty = true;
         update();
         if (had != !m_frame.isNull()) {
             emit stateChanged();
@@ -199,7 +216,18 @@ DesktopItem::DesktopItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
 DesktopItem::~DesktopItem() {
     disconnect(m_windowActiveConn);
     disconnect(m_windowVisibleConn);
-    stop();
+    m_resizeTimer.stop();
+    m_reconnectTimer.stop();
+    m_gliffUpgradeTimer.stop();
+    m_pointerFlushTimer.stop();
+    ++m_gliffGen;
+    m_shortcutInhibitor.release();
+    m_vnc.stop();
+    if (m_gliffThread.isRunning()) {
+        QMetaObject::invokeMethod(m_gliff, "stop", Qt::BlockingQueuedConnection);
+        m_gliffThread.quit();
+        m_gliffThread.wait();
+    }
 }
 
 void DesktopItem::setBackgroundColor(const QColor& c) {
@@ -229,7 +257,7 @@ void DesktopItem::applyGliffCursor(const QImage& shape, const QPoint& hotspot) {
     }
     if (!shape.isNull()) {
         setCursor(QCursor(QPixmap::fromImage(shape), hotspot.x(), hotspot.y()));
-    } else if (m_gliff.isHeadless()) {
+    } else if (m_gliff && m_gliff->isHeadless()) {
         setCursor(Qt::BlankCursor);
     } else {
         unsetCursor();
@@ -246,6 +274,47 @@ void DesktopItem::syncShortcutInhibit() {
         m_shortcutsCaptured = captured;
         emit shortcutsCapturedChanged();
     }
+}
+
+void DesktopItem::sendGliffResizeNow() {
+    if ((m_backend == QLatin1String("gliff") || m_backend == QLatin1String("connecting")) &&
+        m_gliff && m_gliff->isConnected() && width() >= 320 && height() >= 240) {
+        const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+        const int w = static_cast<int>(std::round(width() * dpr));
+        const int h = static_cast<int>(std::round(height() * dpr));
+        QMetaObject::invokeMethod(m_gliff, "sendResize", Qt::QueuedConnection,
+                                  Q_ARG(int, w), Q_ARG(int, h), Q_ARG(float, static_cast<float>(dpr)));
+    }
+}
+
+void DesktopItem::queueGliffPointerMotion(double x, double y, bool immediate) {
+    if (!m_gliff) return;
+    if (immediate || m_pointerClock.elapsed() >= 8) {
+        m_pointerFlushTimer.stop();
+        m_hasPendingPointer = false;
+        m_pointerClock.restart();
+        QMetaObject::invokeMethod(m_gliff, "sendPointerMotion", Qt::QueuedConnection,
+                                  Q_ARG(double, x), Q_ARG(double, y));
+    } else {
+        m_pendingPointerX = x;
+        m_pendingPointerY = y;
+        m_hasPendingPointer = true;
+        if (!m_pointerFlushTimer.isActive()) {
+            m_pointerFlushTimer.start();
+        }
+    }
+}
+
+void DesktopItem::flushPendingPointerMotion() {
+    if (!m_hasPendingPointer || !m_gliff || m_backend != QLatin1String("gliff")) {
+        m_hasPendingPointer = false;
+        return;
+    }
+    m_pointerFlushTimer.stop();
+    m_hasPendingPointer = false;
+    m_pointerClock.restart();
+    QMetaObject::invokeMethod(m_gliff, "sendPointerMotion", Qt::QueuedConnection,
+                              Q_ARG(double, m_pendingPointerX), Q_ARG(double, m_pendingPointerY));
 }
 
 void DesktopItem::start(const QVariantMap& spec) {
@@ -282,13 +351,19 @@ void DesktopItem::stop() {
     m_resizeTimer.stop();
     m_reconnectTimer.stop();
     m_gliffUpgradeTimer.stop();
+    m_pointerFlushTimer.stop();
+    m_hasPendingPointer = false;
     m_reconnectAttempts = 0;
     m_gliffUpgradeProbing = false;
     m_gliffUpgradeAttempts = 0;
     releasePressedKeys();
-    m_gliff.stop();
+    ++m_gliffGen;
+    if (m_gliff) {
+        QMetaObject::invokeMethod(m_gliff, "stop", Qt::QueuedConnection);
+    }
     m_vnc.stop();
     m_frame = QImage();
+    m_frameDirty = true;
     unsetCursor();
     setState(QStringLiteral("idle"), QString());
     syncShortcutInhibit();
@@ -302,23 +377,30 @@ void DesktopItem::reconnect() {
 }
 
 void DesktopItem::switchBackend(const QString& mode) {
+    m_resizeTimer.stop();
     m_reconnectTimer.stop();
     m_gliffUpgradeTimer.stop();
+    m_pointerFlushTimer.stop();
+    m_hasPendingPointer = false;
     m_reconnectAttempts = 0;
     m_gliffUpgradeProbing = false;
     m_gliffUpgradeAttempts = 0;
     releasePressedKeys();
     if (mode == QLatin1String("gliff") && gliffAvailable()) {
-        m_gliff.stop();
+        ++m_gliffGen;
+        if (m_gliff) QMetaObject::invokeMethod(m_gliff, "stop", Qt::QueuedConnection);
         m_vnc.stop();
         m_frame = QImage();
+        m_frameDirty = true;
         m_allowFallback = false;
         m_pinnedBackend = QStringLiteral("gliff");
         startGliff();
     } else if (mode == QLatin1String("vnc") && vncAvailable()) {
-        m_gliff.stop();
+        ++m_gliffGen;
+        if (m_gliff) QMetaObject::invokeMethod(m_gliff, "stop", Qt::QueuedConnection);
         m_vnc.stop();
         m_frame = QImage();
+        m_frameDirty = true;
         m_allowFallback = false;
         m_pinnedBackend = QStringLiteral("vnc");
         startVnc();
@@ -349,6 +431,7 @@ void DesktopItem::scheduleReconnect(const QString& reason) {
         const int delayMs = kBackoffMs[m_reconnectAttempts];
         ++m_reconnectAttempts;
         m_frame = QImage();
+        m_frameDirty = true;
         unsetCursor();
         update();
         setState(QStringLiteral("connecting"),
@@ -358,15 +441,17 @@ void DesktopItem::scheduleReconnect(const QString& reason) {
     }
 
     m_frame = QImage();
+    m_frameDirty = true;
     unsetCursor();
     update();
     setState(QStringLiteral("error"), reason);
 }
 
 void DesktopItem::releasePressedKeys() {
-    if (m_gliff.isConnected()) {
+    if (m_gliff && m_gliff->isConnected()) {
         for (const uint32_t code : m_pressedGliffKeys) {
-            m_gliff.sendKey(code, false);
+            QMetaObject::invokeMethod(m_gliff, "sendKey", Qt::QueuedConnection,
+                                      Q_ARG(quint32, code), Q_ARG(bool, false));
         }
     }
     m_pressedGliffKeys.clear();
@@ -397,7 +482,14 @@ void DesktopItem::startGliff(bool silentUpgrade) {
     const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
     const int w = width() >= 320 ? static_cast<int>(std::round(width() * dpr)) : 1280;
     const int h = height() >= 240 ? static_cast<int>(std::round(height() * dpr)) : 800;
-    m_gliff.start(m_gliffProgram, m_gliffArgs, w, h, static_cast<float>(dpr));
+    const quint64 gen = ++m_gliffGen;
+    QMetaObject::invokeMethod(m_gliff, "start", Qt::QueuedConnection,
+                              Q_ARG(quint64, gen),
+                              Q_ARG(QString, m_gliffProgram),
+                              Q_ARG(QStringList, m_gliffArgs),
+                              Q_ARG(int, w),
+                              Q_ARG(int, h),
+                              Q_ARG(float, static_cast<float>(dpr)));
 }
 
 void DesktopItem::startVnc(const QString& fallbackReason) {
@@ -428,9 +520,9 @@ bool DesktopItem::mapPoint(const QPointF& itemPos, double* outX, double* outY) c
     if (r.isEmpty()) return false;
     const double nx = std::clamp((itemPos.x() - r.x()) / r.width(), 0.0, 1.0);
     const double ny = std::clamp((itemPos.y() - r.y()) / r.height(), 0.0, 1.0);
-    if (m_backend == QLatin1String("gliff")) {
-        *outX = nx * m_gliff.logicalWidth();
-        *outY = ny * m_gliff.logicalHeight();
+    if (m_backend == QLatin1String("gliff") && m_gliff) {
+        *outX = nx * m_gliff->logicalWidth();
+        *outY = ny * m_gliff->logicalHeight();
     } else {
         *outX = nx * m_frame.width();
         *outY = ny * m_frame.height();
@@ -446,19 +538,54 @@ uint8_t DesktopItem::qtButtonsToVncMask(Qt::MouseButtons buttons) const {
     return mask;
 }
 
-void DesktopItem::paint(QPainter* painter) {
-    painter->fillRect(boundingRect(), m_bg);
-    if (m_frame.isNull()) return;
+QSGNode* DesktopItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) {
+    auto* bgNode = static_cast<QSGSimpleRectNode*>(oldNode);
+    if (!bgNode) {
+        bgNode = new QSGSimpleRectNode();
+    }
+    bgNode->setRect(boundingRect());
+    bgNode->setColor(m_bg);
+
+    auto* texNode = static_cast<QSGSimpleTextureNode*>(bgNode->firstChild());
+    if (m_frame.isNull()) {
+        if (texNode) {
+            bgNode->removeChildNode(texNode);
+            delete texNode;
+        }
+        m_frameDirty = false;
+        return bgNode;
+    }
+
+    if (!texNode) {
+        texNode = new QSGSimpleTextureNode();
+        texNode->setOwnsTexture(true);
+        bgNode->appendChildNode(texNode);
+        m_frameDirty = true;
+    }
+
+    if ((m_frameDirty || !texNode->texture()) && window()) {
+        QSGTexture* tex = window()->createTextureFromImage(m_frame, QQuickWindow::TextureIsOpaque);
+        if (tex) {
+            texNode->setTexture(tex);
+        }
+        m_frameDirty = false;
+    }
 
     const QRectF dst = targetRect();
-    painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
-    painter->drawImage(dst, m_frame);
+    const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+    const bool exactPixelMatch =
+        std::abs(dst.width() * dpr - m_frame.width()) < 0.5 &&
+        std::abs(dst.height() * dpr - m_frame.height()) < 0.5;
+    texNode->setFiltering(exactPixelMatch ? QSGTexture::Nearest : QSGTexture::Linear);
+    texNode->setRect(dst);
+    return bgNode;
 }
 
 void DesktopItem::geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) {
-    QQuickPaintedItem::geometryChange(newGeometry, oldGeometry);
+    QQuickItem::geometryChange(newGeometry, oldGeometry);
     if (newGeometry.size() != oldGeometry.size()) {
-        if (m_backend == QLatin1String("gliff") && m_gliff.isConnected()) {
+        if ((m_backend == QLatin1String("gliff") || m_backend == QLatin1String("connecting")) &&
+            m_gliff && m_gliff->isConnected()) {
             m_resizeTimer.start();
         }
         update();
@@ -469,7 +596,7 @@ void DesktopItem::hoverMoveEvent(QHoverEvent* ev) {
     double x = 0, y = 0;
     if (!mapPoint(ev->position(), &x, &y)) return;
     if (m_backend == QLatin1String("gliff")) {
-        m_gliff.sendPointerMotion(x, y);
+        queueGliffPointerMotion(x, y);
     } else if (m_backend == QLatin1String("vnc")) {
         m_vnc.sendPointerEvent(static_cast<int>(x), static_cast<int>(y), 0);
     }
@@ -479,7 +606,7 @@ void DesktopItem::mouseMoveEvent(QMouseEvent* ev) {
     double x = 0, y = 0;
     if (!mapPoint(ev->position(), &x, &y)) return;
     if (m_backend == QLatin1String("gliff")) {
-        m_gliff.sendPointerMotion(x, y);
+        queueGliffPointerMotion(x, y);
     } else if (m_backend == QLatin1String("vnc")) {
         m_vnc.sendPointerEvent(static_cast<int>(x), static_cast<int>(y), qtButtonsToVncMask(ev->buttons()));
     }
@@ -489,10 +616,13 @@ void DesktopItem::mousePressEvent(QMouseEvent* ev) {
     forceActiveFocus();
     double x = 0, y = 0;
     if (!mapPoint(ev->position(), &x, &y)) return;
-    if (m_backend == QLatin1String("gliff")) {
-        m_gliff.sendPointerMotion(x, y);
+    if (m_backend == QLatin1String("gliff") && m_gliff) {
+        queueGliffPointerMotion(x, y, /*immediate=*/true);
         const uint32_t btn = qtButtonToLinux(ev->button());
-        if (btn != 0) m_gliff.sendPointerButton(btn, true);
+        if (btn != 0) {
+            QMetaObject::invokeMethod(m_gliff, "sendPointerButton", Qt::QueuedConnection,
+                                      Q_ARG(quint32, btn), Q_ARG(bool, true));
+        }
     } else if (m_backend == QLatin1String("vnc")) {
         m_vnc.sendPointerEvent(static_cast<int>(x), static_cast<int>(y), qtButtonsToVncMask(ev->buttons()));
     }
@@ -502,10 +632,13 @@ void DesktopItem::mousePressEvent(QMouseEvent* ev) {
 void DesktopItem::mouseReleaseEvent(QMouseEvent* ev) {
     double x = 0, y = 0;
     if (!mapPoint(ev->position(), &x, &y)) return;
-    if (m_backend == QLatin1String("gliff")) {
-        m_gliff.sendPointerMotion(x, y);
+    if (m_backend == QLatin1String("gliff") && m_gliff) {
+        queueGliffPointerMotion(x, y, /*immediate=*/true);
         const uint32_t btn = qtButtonToLinux(ev->button());
-        if (btn != 0) m_gliff.sendPointerButton(btn, false);
+        if (btn != 0) {
+            QMetaObject::invokeMethod(m_gliff, "sendPointerButton", Qt::QueuedConnection,
+                                      Q_ARG(quint32, btn), Q_ARG(bool, false));
+        }
     } else if (m_backend == QLatin1String("vnc")) {
         m_vnc.sendPointerEvent(static_cast<int>(x), static_cast<int>(y), qtButtonsToVncMask(ev->buttons()));
     }
@@ -514,14 +647,19 @@ void DesktopItem::mouseReleaseEvent(QMouseEvent* ev) {
 
 void DesktopItem::wheelEvent(QWheelEvent* ev) {
     const QPoint angle = ev->angleDelta();
-    if (m_backend == QLatin1String("gliff")) {
+    if (m_backend == QLatin1String("gliff") && m_gliff) {
+        flushPendingPointerMotion();
         if (angle.y() != 0) {
             const int steps = -angle.y() / 120;
-            m_gliff.sendPointerAxis(0, -angle.y() / 8.0, steps != 0, steps, false);
+            QMetaObject::invokeMethod(m_gliff, "sendPointerAxis", Qt::QueuedConnection,
+                                      Q_ARG(int, 0), Q_ARG(double, -angle.y() / 8.0),
+                                      Q_ARG(bool, steps != 0), Q_ARG(qint32, steps), Q_ARG(bool, false));
         }
         if (angle.x() != 0) {
             const int steps = -angle.x() / 120;
-            m_gliff.sendPointerAxis(1, -angle.x() / 8.0, steps != 0, steps, false);
+            QMetaObject::invokeMethod(m_gliff, "sendPointerAxis", Qt::QueuedConnection,
+                                      Q_ARG(int, 1), Q_ARG(double, -angle.x() / 8.0),
+                                      Q_ARG(bool, steps != 0), Q_ARG(qint32, steps), Q_ARG(bool, false));
         }
     } else if (m_backend == QLatin1String("vnc")) {
         double x = 0, y = 0;
@@ -548,11 +686,11 @@ bool DesktopItem::event(QEvent* ev) {
             return ke->isAccepted();
         }
     }
-    return QQuickPaintedItem::event(ev);
+    return QQuickItem::event(ev);
 }
 
 void DesktopItem::itemChange(ItemChange change, const ItemChangeData& value) {
-    QQuickPaintedItem::itemChange(change, value);
+    QQuickItem::itemChange(change, value);
     if (change == ItemVisibleHasChanged) {
         if (!value.boolValue) {
             releasePressedKeys();
@@ -594,11 +732,16 @@ void DesktopItem::keyPressEvent(QKeyEvent* ev) {
         return;
     }
 
-    if (m_backend == QLatin1String("gliff")) {
+    if (m_backend == QLatin1String("gliff") && m_gliff) {
+        if (ev->isAutoRepeat() && !m_gliff->supportsClientRepeat()) {
+            ev->accept();
+            return;
+        }
         const uint32_t code = qtKeyToEvdev(ev);
         if (code != 0) {
             m_pressedGliffKeys.insert(code);
-            m_gliff.sendKey(code, true);
+            QMetaObject::invokeMethod(m_gliff, "sendKey", Qt::QueuedConnection,
+                                      Q_ARG(quint32, code), Q_ARG(bool, true));
         }
         ev->accept();
     } else if (m_backend == QLatin1String("vnc")) {
@@ -620,11 +763,16 @@ void DesktopItem::keyPressEvent(QKeyEvent* ev) {
 }
 
 void DesktopItem::keyReleaseEvent(QKeyEvent* ev) {
-    if (m_backend == QLatin1String("gliff")) {
+    if (m_backend == QLatin1String("gliff") && m_gliff) {
+        if (ev->isAutoRepeat()) {
+            ev->accept();
+            return;
+        }
         const uint32_t code = qtKeyToEvdev(ev);
         if (code != 0) {
             m_pressedGliffKeys.remove(code);
-            m_gliff.sendKey(code, false);
+            QMetaObject::invokeMethod(m_gliff, "sendKey", Qt::QueuedConnection,
+                                      Q_ARG(quint32, code), Q_ARG(bool, false));
         }
         ev->accept();
     } else if (m_backend == QLatin1String("vnc")) {
@@ -638,13 +786,13 @@ void DesktopItem::keyReleaseEvent(QKeyEvent* ev) {
 }
 
 void DesktopItem::focusInEvent(QFocusEvent* ev) {
-    QQuickPaintedItem::focusInEvent(ev);
+    QQuickItem::focusInEvent(ev);
     syncShortcutInhibit();
 }
 
 void DesktopItem::focusOutEvent(QFocusEvent* ev) {
     releasePressedKeys();
-    QQuickPaintedItem::focusOutEvent(ev);
+    QQuickItem::focusOutEvent(ev);
     syncShortcutInhibit();
 }
 

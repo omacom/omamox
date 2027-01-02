@@ -1874,7 +1874,8 @@ QVariantMap OmamoxController::desktopSpec(const QString& vmName) const {
     if (!isWindows) {
         if (host.isRemoteSsh()) {
             const QString remoteCmd = QStringLiteral(
-                "ssh -T -o BatchMode=yes -o ConnectTimeout=4 "
+                "ssh -T -o BatchMode=yes -o Compression=no -o IPQoS=lowdelay "
+                "-o ControlMaster=no -o ControlPath=none -o ConnectTimeout=4 "
                 "-F \"${HOME}/.local/share/omamox/ssh_config\" "
                 "-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
                 "%1 'gliff-server --stdio --headless'")
@@ -1883,6 +1884,10 @@ QVariantMap OmamoxController::desktopSpec(const QString& vmName) const {
             out.insert(QStringLiteral("gliffArgs"), QStringList{
                 QStringLiteral("-T"),
                 QStringLiteral("-o"), QStringLiteral("BatchMode=yes"),
+                QStringLiteral("-o"), QStringLiteral("Compression=no"),
+                QStringLiteral("-o"), QStringLiteral("IPQoS=lowdelay"),
+                QStringLiteral("-o"), QStringLiteral("ControlMaster=no"),
+                QStringLiteral("-o"), QStringLiteral("ControlPath=none"),
                 QStringLiteral("-o"), QStringLiteral("ConnectTimeout=6"),
                 QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=15"),
                 host.sshHost,
@@ -1902,6 +1907,10 @@ QVariantMap OmamoxController::desktopSpec(const QString& vmName) const {
                     out.insert(QStringLiteral("gliffArgs"), QStringList{
                         QStringLiteral("-T"),
                         QStringLiteral("-o"), QStringLiteral("BatchMode=yes"),
+                        QStringLiteral("-o"), QStringLiteral("Compression=no"),
+                        QStringLiteral("-o"), QStringLiteral("IPQoS=lowdelay"),
+                        QStringLiteral("-o"), QStringLiteral("ControlMaster=no"),
+                        QStringLiteral("-o"), QStringLiteral("ControlPath=none"),
                         QStringLiteral("-o"), QStringLiteral("ConnectTimeout=4"),
                         QStringLiteral("-o"), QStringLiteral("ServerAliveInterval=15"),
                         QStringLiteral("-o"), QStringLiteral("StrictHostKeyChecking=accept-new"),
@@ -1911,7 +1920,14 @@ QVariantMap OmamoxController::desktopSpec(const QString& vmName) const {
                 }
             }
         } else {
-            QStringList args{QStringLiteral("-T"), QStringLiteral("-o"), QStringLiteral("BatchMode=yes")};
+            QStringList args{
+                QStringLiteral("-T"),
+                QStringLiteral("-o"), QStringLiteral("BatchMode=yes"),
+                QStringLiteral("-o"), QStringLiteral("Compression=no"),
+                QStringLiteral("-o"), QStringLiteral("IPQoS=lowdelay"),
+                QStringLiteral("-o"), QStringLiteral("ControlMaster=no"),
+                QStringLiteral("-o"), QStringLiteral("ControlPath=none"),
+            };
             const QString sshCfg = localSshConfigPath();
             if (QFileInfo::exists(sshCfg)) {
                 args << QStringLiteral("-F") << sshCfg;

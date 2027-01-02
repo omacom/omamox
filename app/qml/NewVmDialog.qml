@@ -8,6 +8,7 @@ OmDialog {
     property string sourceKind: "base" // "base" | "iso"
     property string selectedMode: "tiny" // "tiny" | "full"
     property string selectedPreset: "small"
+    property bool userPickedPreset: false
     property bool advancedExpanded: false
 
     readonly property var sources: sourceKind === "iso" ? App.installerIsos : App.baseTemplates
@@ -67,6 +68,7 @@ OmDialog {
         sourceKind = (preselectedKind === "iso") ? "iso" : "base"
         selectedMode = "tiny"
         selectedPreset = hasHostSizingDefault ? "" : "small"
+        userPickedPreset = false
 
         sourceCombo.currentIndex = 0
         if (preselectedImage && preselectedImage.length > 0) {
@@ -254,7 +256,12 @@ OmDialog {
                         { value: "full", label: "Full" }
                     ]
                     value: dlg.selectedMode
-                    onActivated: function(mode) { dlg.selectedMode = mode }
+                    onActivated: function(mode) {
+                        dlg.selectedMode = mode
+                        if (!dlg.userPickedPreset && !dlg.hasHostSizingDefault) {
+                            dlg.selectedPreset = (mode === "full") ? "medium" : "small"
+                        }
+                    }
                 }
             }
 
@@ -278,7 +285,10 @@ OmDialog {
                         { value: "large", label: "Large" }
                     ]
                     value: dlg.selectedPreset
-                    onActivated: function(preset) { dlg.selectedPreset = preset }
+                    onActivated: function(preset) {
+                        dlg.selectedPreset = preset
+                        dlg.userPickedPreset = true
+                    }
                 }
             }
 

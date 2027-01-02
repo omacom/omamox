@@ -5,19 +5,21 @@
 #include "wayland_shortcut_inhibitor.h"
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QImage>
 #include <QMetaObject>
 #include <QPoint>
-#include <QQuickPaintedItem>
+#include <QQuickItem>
 #include <QRectF>
 #include <QSet>
 #include <QString>
+#include <QThread>
 #include <QTimer>
 #include <QVariantMap>
 
 namespace omamox {
 
-class DesktopItem : public QQuickPaintedItem {
+class DesktopItem : public QQuickItem {
     Q_OBJECT
     Q_PROPERTY(QColor backgroundColor READ backgroundColor WRITE setBackgroundColor NOTIFY appearanceChanged)
     Q_PROPERTY(QString backend READ backend NOTIFY stateChanged)
@@ -47,8 +49,6 @@ public:
     Q_INVOKABLE void switchBackend(const QString& mode);
     Q_INVOKABLE void pasteClipboard();
 
-    void paint(QPainter* painter) override;
-
 signals:
     void appearanceChanged();
     void stateChanged();
@@ -56,6 +56,7 @@ signals:
     void shortcutsReleased();
 
 protected:
+    QSGNode* updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) override;
     bool event(QEvent* ev) override;
     void itemChange(ItemChange change, const ItemChangeData& value) override;
     void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
@@ -72,6 +73,9 @@ protected:
 private:
     void syncShortcutInhibit();
     void applyGliffCursor(const QImage& shape, const QPoint& hotspot);
+    void sendGliffResizeNow();
+    void queueGliffPointerMotion(double x, double y, bool immediate = false);
+    void flushPendingPointerMotion();
     void startGliff(bool silentUpgrade = false);
     void startVnc(const QString& fallbackReason = QString());
     void scheduleGliffUpgrade();
@@ -82,7 +86,10 @@ private:
     bool mapPoint(const QPointF& itemPos, double* outX, double* outY) const;
     uint8_t qtButtonsToVncMask(Qt::MouseButtons buttons) const;
 
-    GliffClient m_gliff;
+    QThread m_gliffThread;
+    GliffClient* m_gliff = nullptr; // owned by m_gliffThread
+    quint64 m_gliffGen = 0;
+
     VncClient m_vnc;
     WaylandShortcutInhibitor m_shortcutInhibitor;
     QMetaObject::Connection m_windowActiveConn;
@@ -91,9 +98,15 @@ private:
     QTimer m_resizeTimer;
     QTimer m_reconnectTimer;
     QTimer m_gliffUpgradeTimer;
+    QTimer m_pointerFlushTimer;
+    QElapsedTimer m_pointerClock;
+    bool m_hasPendingPointer = false;
+    double m_pendingPointerX = 0.0;
+    double m_pendingPointerY = 0.0;
 
     QColor m_bg{QStringLiteral("#1a1b26")};
     QImage m_frame;
+    bool m_frameDirty = false;
 
     QVariantMap m_spec;
     QString m_gliffProgram;
