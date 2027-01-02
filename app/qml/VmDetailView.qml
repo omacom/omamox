@@ -57,14 +57,15 @@ Item {
     }
 
     function syncDesktopConnection(forceReconnect) {
+        if (connectedDesktopVm.length > 0 && (!isRunning || !vm || vm.name !== connectedDesktopVm)) {
+            connectedDesktopVm = ""
+            desktopView.stop()
+        }
         if (activeTab === 1 && vm && vm.name && isRunning) {
             if (forceReconnect || connectedDesktopVm !== vm.name || desktopView.backend === "idle") {
                 connectedDesktopVm = vm.name
                 desktopView.start(App.desktopSpec(vm.name))
             }
-        } else if (connectedDesktopVm.length > 0 && (activeTab !== 1 || !isRunning || !vm || vm.name !== connectedDesktopVm)) {
-            connectedDesktopVm = ""
-            desktopView.stop()
         }
     }
 

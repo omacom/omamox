@@ -121,6 +121,8 @@ private:
     int m_swsSrcW = 0;
     int m_swsSrcH = 0;
     int m_swsSrcFmt = -1;
+    int m_swsSrcCs = -1;
+    int m_swsSrcRange = -1;
 
     // 3-slot ring buffer so one slot is always detached (zero malloc per frame).
     QImage m_frameRing[3];

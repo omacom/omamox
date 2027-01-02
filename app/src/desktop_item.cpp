@@ -625,15 +625,10 @@ QSGNode* DesktopItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) {
 
     const QRectF dst = targetRect();
     const qreal dpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
-    const qreal physW = dst.width() * dpr;
-    const qreal physH = dst.height() * dpr;
-    const qreal multX = physW / m_frame.width();
-    const qreal multY = physH / m_frame.height();
-    const bool exactIntegerScale =
-        multX >= 0.99 && multY >= 0.99 &&
-        std::abs(physW - std::round(multX) * m_frame.width()) < 0.5 &&
-        std::abs(physH - std::round(multY) * m_frame.height()) < 0.5;
-    texNode->setFiltering(exactIntegerScale ? QSGTexture::Nearest : QSGTexture::Linear);
+    const bool exactPixelMatch =
+        std::abs(dst.width() * dpr - m_frame.width()) < 0.5 &&
+        std::abs(dst.height() * dpr - m_frame.height()) < 0.5;
+    texNode->setFiltering(exactPixelMatch ? QSGTexture::Nearest : QSGTexture::Linear);
     texNode->setRect(dst);
     return bgNode;
 }

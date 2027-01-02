@@ -222,22 +222,41 @@ void GliffClient::sendResize(int width, int height, float scale) {
     int targetH = m_reqHeight;
     float targetScale = m_reqScale;
 
-    // On software-encoded CPU servers (VMs without VA-API), HiDPI sizes like
-    // 2500x2160 (5.4M px) take 35-80ms/frame in OpenH264 + llvmpipe, capping
-    // output to ~20fps. Cap CPU servers to a 1080p pixel budget (~2.07M px)
-    // while keeping full native HiDPI on GPU-accelerated servers.
-    constexpr int64_t kMaxCpuPixels = 1920LL * 1080LL;
-    if (m_serverPipeline == 1 && static_cast<int64_t>(targetW) * targetH > kMaxCpuPixels) {
-        if (targetScale > 1.0f) {
-            targetW = std::max(320, static_cast<int>(std::lround(targetW / targetScale)) & ~1);
-            targetH = std::max(240, static_cast<int>(std::lround(targetH / targetScale)) & ~1);
-            targetScale = 1.0f;
-        }
-        if (static_cast<int64_t>(targetW) * targetH > kMaxCpuPixels) {
-            const double factor = std::sqrt(static_cast<double>(kMaxCpuPixels) /
-                                            (static_cast<double>(targetW) * targetH));
-            targetW = std::max(320, static_cast<int>(std::floor(targetW * factor)) & ~1);
-            targetH = std::max(240, static_cast<int>(std::floor(targetH * factor)) & ~1);
+    // On software-encoded CPU servers (VMs without VA-API), huge HiDPI sizes
+    // like 2500x3200 exceed OpenH264's 3840x2160 cap (causing letterboxing) and
+    // peg guest llvmpipe + CPU encoding to ~20 fps. Pick the highest clean
+    // HiDPI scale that fits both a ~3.15M pixel budget and OpenH264's 3840x2160
+    // bounds while keeping full native HiDPI on GPU-accelerated servers.
+    constexpr int64_t kMaxCpuPixels = 3150000LL;
+    constexpr int kMaxCpuWidth = 3840;
+    constexpr int kMaxCpuHeight = 2160;
+    if (m_serverPipeline == 1) {
+        const double logW = std::max(320.0, targetW / static_cast<double>(targetScale));
+        const double logH = std::max(240.0, targetH / static_cast<double>(targetScale));
+        const bool exceeds =
+            targetW > kMaxCpuWidth || targetH > kMaxCpuHeight ||
+            static_cast<int64_t>(targetW) * targetH > kMaxCpuPixels;
+        if (exceeds) {
+            const double maxByPixels = std::sqrt(static_cast<double>(kMaxCpuPixels) / (logW * logH));
+            const double maxByBounds = std::min(kMaxCpuWidth / logW, kMaxCpuHeight / logH);
+            const double maxScale = std::min({static_cast<double>(targetScale), maxByPixels, maxByBounds});
+            if (maxScale >= 1.0) {
+                static constexpr float kCleanScales[] = {2.0f, 1.75f, 1.5f, 1.25f, 1.0f};
+                float chosen = 1.0f;
+                for (const float s : kCleanScales) {
+                    if (s <= maxScale + 0.01) {
+                        chosen = s;
+                        break;
+                    }
+                }
+                targetScale = chosen;
+                targetW = std::clamp(static_cast<int>(std::lround(logW * chosen)) & ~1, 320, kMaxCpuWidth);
+                targetH = std::clamp(static_cast<int>(std::lround(logH * chosen)) & ~1, 240, kMaxCpuHeight);
+            } else {
+                targetScale = 1.0f;
+                targetW = std::clamp(static_cast<int>(std::floor(logW * maxScale)) & ~1, 320, kMaxCpuWidth);
+                targetH = std::clamp(static_cast<int>(std::floor(logH * maxScale)) & ~1, 240, kMaxCpuHeight);
+            }
         }
     }
 
@@ -601,6 +620,8 @@ void GliffClient::destroyDecoder() {
     m_swsSrcW = 0;
     m_swsSrcH = 0;
     m_swsSrcFmt = -1;
+    m_swsSrcCs = -1;
+    m_swsSrcRange = -1;
     m_decoderCodec = -1;
     m_decoderWidth = 0;
     m_decoderHeight = 0;
@@ -656,17 +677,35 @@ bool GliffClient::convertCurrentAvFrame(QImage* outImage) {
     const int h = m_streamHeight > 0 ? std::min(m_streamHeight, m_decodedFrame->height) : m_decodedFrame->height;
     if (w <= 0 || h <= 0) return false;
 
-    if (!m_swsCtx || m_swsSrcW != m_decodedFrame->width || m_swsSrcH != m_decodedFrame->height || m_swsSrcFmt != m_decodedFrame->format) {
+    // Gliff (both CPU OpenH264 and GPU VA-API) encodes BT.709 limited-range YUV.
+    // Explicitly configure sws colorspace details so FFmpeg does not fall back to BT.601.
+    const int srcCs = (m_decodedFrame->colorspace == AVCOL_SPC_BT470BG ||
+                       m_decodedFrame->colorspace == AVCOL_SPC_SMPTE170M)
+        ? SWS_CS_ITU601
+        : SWS_CS_ITU709;
+    const int srcRange = (m_decodedFrame->color_range == AVCOL_RANGE_JPEG) ? 1 : 0;
+
+    if (!m_swsCtx || m_swsSrcW != m_decodedFrame->width || m_swsSrcH != m_decodedFrame->height ||
+        m_swsSrcFmt != m_decodedFrame->format || m_swsSrcCs != srcCs || m_swsSrcRange != srcRange) {
         if (m_swsCtx) sws_freeContext(m_swsCtx);
-        // 1:1 color conversion directly to RGBA (Format_RGBX8888) so Qt6 RHI uploads
-        // to Vulkan/GL without a render-thread BGRA->RGBA byte-swap copy.
+        // Bilinear chroma upsampling + direct RGBA (Format_RGBX8888) avoids both
+        // blocky 4:2:0 color fringes and Qt6 RHI's render-thread BGRA->RGBA swap.
         m_swsCtx = sws_getContext(
             m_decodedFrame->width, m_decodedFrame->height, static_cast<AVPixelFormat>(m_decodedFrame->format),
             m_decodedFrame->width, m_decodedFrame->height, AV_PIX_FMT_RGBA,
-            SWS_POINT, nullptr, nullptr, nullptr);
+            SWS_BILINEAR, nullptr, nullptr, nullptr);
+        if (m_swsCtx) {
+            sws_setColorspaceDetails(
+                m_swsCtx,
+                sws_getCoefficients(srcCs), srcRange,
+                sws_getCoefficients(SWS_CS_ITU709), 1,
+                0, 1 << 16, 1 << 16);
+        }
         m_swsSrcW = m_decodedFrame->width;
         m_swsSrcH = m_decodedFrame->height;
         m_swsSrcFmt = m_decodedFrame->format;
+        m_swsSrcCs = srcCs;
+        m_swsSrcRange = srcRange;
     }
     if (!m_swsCtx) return false;
 
