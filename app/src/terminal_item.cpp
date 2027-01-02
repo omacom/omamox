@@ -49,6 +49,9 @@ TerminalItem::TerminalItem(QQuickItem* parent)
 
     connect(&m_pty, &PtyProcess::dataReceived, this, [this](const QByteArray& data) {
         m_vt.feed(data);
+        if (!data.isEmpty()) {
+            setHasOutput(true);
+        }
         update();
     });
 
@@ -168,11 +171,19 @@ void TerminalItem::updateMetricsAndResize() {
     }
 }
 
+void TerminalItem::setHasOutput(bool v) {
+    if (m_hasOutput != v) {
+        m_hasOutput = v;
+        emit hasOutputChanged();
+    }
+}
+
 bool TerminalItem::start(const QString& program, const QStringList& args) {
     m_wheelAccumY = 0;
     updateMetricsAndResize();
     m_vt.reset();
     syncThemeToVt();
+    setHasOutput(false);
     const bool ok = m_pty.start(program, args, m_vt.cols(), m_vt.rows());
     emit runningChanged();
     if (!ok) {
@@ -183,6 +194,7 @@ bool TerminalItem::start(const QString& program, const QStringList& args) {
 }
 
 void TerminalItem::stop() {
+    setHasOutput(false);
     if (m_pty.isRunning()) {
         m_pty.stop();
         emit runningChanged();
@@ -198,12 +210,16 @@ void TerminalItem::sendText(const QString& text) {
 void TerminalItem::writeStatusLine(const QString& line) {
     const QByteArray bytes = (line + QStringLiteral("\r\n")).toUtf8();
     m_vt.feed(bytes);
+    if (!line.isEmpty()) {
+        setHasOutput(true);
+    }
     update();
 }
 
 void TerminalItem::clear() {
     m_vt.reset();
     syncThemeToVt();
+    setHasOutput(false);
     update();
 }
 

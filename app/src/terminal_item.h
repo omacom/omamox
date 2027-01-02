@@ -23,6 +23,7 @@ class TerminalItem : public QQuickPaintedItem {
     Q_PROPERTY(QColor selectionColor READ selectionColor WRITE setSelectionColor NOTIFY appearanceChanged)
     Q_PROPERTY(QVariantList ansiPalette READ ansiPalette WRITE setAnsiPalette NOTIFY appearanceChanged)
     Q_PROPERTY(bool running READ isRunning NOTIFY runningChanged)
+    Q_PROPERTY(bool hasOutput READ hasOutput NOTIFY hasOutputChanged)
 
 public:
     explicit TerminalItem(QQuickItem* parent = nullptr);
@@ -50,6 +51,7 @@ public:
     void setAnsiPalette(const QVariantList& colors);
 
     bool isRunning() const { return m_pty.isRunning(); }
+    bool hasOutput() const { return m_hasOutput; }
 
     Q_INVOKABLE bool start(const QString& program, const QStringList& args = {});
     Q_INVOKABLE void stop();
@@ -72,6 +74,7 @@ public:
 signals:
     void appearanceChanged();
     void runningChanged();
+    void hasOutputChanged();
     void sessionExited(int exitCode);
     void reconnectRequested();
 
@@ -91,6 +94,7 @@ protected:
 private:
     void updateMetricsAndResize();
     void syncThemeToVt();
+    void setHasOutput(bool v);
     void writeClipboardText(const QString& text);
     QPoint pixelToCell(const QPointF& pos) const;
 
@@ -112,6 +116,7 @@ private:
     QColor m_selection{QStringLiteral("#33467c")};
     std::array<QColor, 16> m_ansiPalette;
 
+    bool m_hasOutput = false;
     bool m_selecting = false;
     QPoint m_selStart;
     int m_wheelAccumY = 0;

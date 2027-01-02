@@ -518,6 +518,10 @@ Item {
             Item {
                 id: terminalTab
 
+                readonly property var activeTerm: root.currentTermIdx >= 0 ? termRepeater.itemAt(root.currentTermIdx) : null
+                readonly property bool isConnecting: root.isRunning && (!activeTerm || !activeTerm.hasOutput)
+                readonly property bool showOverlay: !root.isRunning || isConnecting
+
                 Item {
                     anchors.fill: parent
                     anchors.leftMargin: 10
@@ -601,44 +605,65 @@ Item {
                     }
                 }
 
-                ColumnLayout {
-                    anchors.centerIn: parent
-                    spacing: 18
-                    visible: !root.isRunning || root.currentTermIdx < 0
+                // Unified connecting / stopped / paused overlay (same effect as Screen)
+                Item {
+                    id: terminalOverlay
+                    anchors.fill: parent
+                    opacity: terminalTab.showOverlay ? 1.0 : 0.0
+                    visible: opacity > 0.0
+                    enabled: terminalTab.showOverlay
 
-                    OmBootSplash {
-                        Layout.alignment: Qt.AlignHCenter
-                        mode: root.isPaused ? "paused" : "standby"
-                        maxWidth: Math.max(324, terminalTab.width - 96)
+                    Behavior on opacity {
+                        NumberAnimation { duration: 180; easing.type: Easing.OutQuad }
                     }
 
-                    RowLayout {
-                        Layout.alignment: Qt.AlignHCenter
-                        spacing: 6
-
-                        Text {
-                            text: vm.name || ""
-                            font.family: Theme.uiFont
-                            font.pixelSize: 14
-                            font.weight: Font.DemiBold
-                            color: Theme.foreground
-                        }
-
-                        Text {
-                            text: root.isPaused ? "is paused" : "is stopped"
-                            font.family: Theme.uiFont
-                            font.pixelSize: 14
-                            color: Theme.muted
-                        }
+                    Rectangle {
+                        anchors.fill: parent
+                        color: Theme.background
                     }
 
-                    OmButton {
-                        Layout.alignment: Qt.AlignHCenter
-                        visible: !root.isRunning
-                        enabled: !App.busy
-                        text: root.isPaused ? "Resume" : "Start"
-                        variant: "primary"
-                        onClicked: root.isPaused ? App.resumeVm(vm.name) : App.startVm(vm.name)
+                    ColumnLayout {
+                        anchors.centerIn: parent
+                        spacing: 18
+
+                        OmBootSplash {
+                            Layout.alignment: Qt.AlignHCenter
+                            mode: terminalTab.isConnecting
+                                ? "connecting"
+                                : (root.isPaused ? "paused" : "standby")
+                            label: "Connecting to " + (vm.name || "terminal")
+                            maxWidth: Math.max(324, terminalOverlay.width - 96)
+                        }
+
+                        RowLayout {
+                            Layout.alignment: Qt.AlignHCenter
+                            visible: !root.isRunning
+                            spacing: 6
+
+                            Text {
+                                text: vm.name || ""
+                                font.family: Theme.uiFont
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
+                                color: Theme.foreground
+                            }
+
+                            Text {
+                                text: root.isPaused ? "is paused" : "is stopped"
+                                font.family: Theme.uiFont
+                                font.pixelSize: 14
+                                color: Theme.muted
+                            }
+                        }
+
+                        OmButton {
+                            Layout.alignment: Qt.AlignHCenter
+                            visible: !root.isRunning
+                            enabled: !App.busy
+                            text: root.isPaused ? "Resume" : "Start"
+                            variant: "primary"
+                            onClicked: root.isPaused ? App.resumeVm(vm.name) : App.startVm(vm.name)
+                        }
                     }
                 }
             }

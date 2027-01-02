@@ -82,7 +82,7 @@ bool PtyProcess::start(const QString& program, const QStringList& args, uint16_t
     if (::environ) {
         for (char** e = ::environ; *e != nullptr; ++e) {
             const QByteArray entry(*e);
-            if (entry.startsWith("TERM=") || entry.startsWith("COLORTERM=")) {
+            if (entry.startsWith("TERM=") || entry.startsWith("COLORTERM=") || entry.startsWith("OMAMOX_NO_BOOT_ANIM=")) {
                 continue;
             }
             if (entry.startsWith("LANG=")) {
@@ -93,6 +93,7 @@ bool PtyProcess::start(const QString& program, const QStringList& args, uint16_t
     }
     envStorage.append(QByteArrayLiteral("TERM=xterm-256color"));
     envStorage.append(QByteArrayLiteral("COLORTERM=truecolor"));
+    envStorage.append(QByteArrayLiteral("OMAMOX_NO_BOOT_ANIM=1"));
     if (!hasLang) {
         envStorage.append(QByteArrayLiteral("LANG=C.UTF-8"));
     }

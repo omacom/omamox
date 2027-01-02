@@ -1519,7 +1519,7 @@ func runVMSSH(ctx context.Context, isRemote bool, client *api.Client, vm *model.
 }
 
 func startBootAnim(label string) func() {
-	if !pty.IsTerminal(os.Stderr.Fd()) {
+	if !pty.IsTerminal(os.Stderr.Fd()) || os.Getenv("OMAMOX_NO_BOOT_ANIM") == "1" {
 		return func() {}
 	}
 	stopCh := make(chan struct{})
