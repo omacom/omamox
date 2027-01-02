@@ -97,6 +97,8 @@ void GliffClient::start(quint64 gen, const QString& program, const QStringList& 
     m_clientRepeat.store(false, std::memory_order_release);
     m_stopping = false;
     m_gotFirstFrame = false;
+    m_serverPipeline = -1;
+    m_sawStreamConfig = false;
     m_streamWidth = 0;
     m_streamHeight = 0;
     m_reportedWidth = 0;
@@ -177,6 +179,9 @@ void GliffClient::sendFrame(const QByteArray& cborBody, const QByteArray& payloa
         std::memcpy(pkt.data() + 8 + cborBody.size(), payload.constData(), static_cast<size_t>(payload.size()));
     }
     m_proc->write(pkt);
+    if (!m_stopping) {
+        m_proc->waitForBytesWritten(0);
+    }
 }
 
 void GliffClient::sendHello() {
@@ -211,14 +216,38 @@ void GliffClient::sendResize(int width, int height, float scale) {
     m_reqWidth = std::max(320, width & ~1);
     m_reqHeight = std::max(240, height & ~1);
     m_reqScale = std::max(1.0f, scale);
-    if (!m_connected.load(std::memory_order_acquire)) return;
-    if (m_reqWidth == m_sentResizeW && m_reqHeight == m_sentResizeH &&
-        std::abs(m_reqScale - m_sentResizeScale) < 0.01f) {
+    if (!m_connected.load(std::memory_order_acquire) || !m_sawStreamConfig) return;
+
+    int targetW = m_reqWidth;
+    int targetH = m_reqHeight;
+    float targetScale = m_reqScale;
+
+    // On software-encoded CPU servers (VMs without VA-API), HiDPI sizes like
+    // 2500x2160 (5.4M px) take 35-80ms/frame in OpenH264 + llvmpipe, capping
+    // output to ~20fps. Cap CPU servers to a 1080p pixel budget (~2.07M px)
+    // while keeping full native HiDPI on GPU-accelerated servers.
+    constexpr int64_t kMaxCpuPixels = 1920LL * 1080LL;
+    if (m_serverPipeline == 1 && static_cast<int64_t>(targetW) * targetH > kMaxCpuPixels) {
+        if (targetScale > 1.0f) {
+            targetW = std::max(320, static_cast<int>(std::lround(targetW / targetScale)) & ~1);
+            targetH = std::max(240, static_cast<int>(std::lround(targetH / targetScale)) & ~1);
+            targetScale = 1.0f;
+        }
+        if (static_cast<int64_t>(targetW) * targetH > kMaxCpuPixels) {
+            const double factor = std::sqrt(static_cast<double>(kMaxCpuPixels) /
+                                            (static_cast<double>(targetW) * targetH));
+            targetW = std::max(320, static_cast<int>(std::floor(targetW * factor)) & ~1);
+            targetH = std::max(240, static_cast<int>(std::floor(targetH * factor)) & ~1);
+        }
+    }
+
+    if (targetW == m_sentResizeW && targetH == m_sentResizeH &&
+        std::abs(targetScale - m_sentResizeScale) < 0.01f) {
         return;
     }
-    m_sentResizeW = m_reqWidth;
-    m_sentResizeH = m_reqHeight;
-    m_sentResizeScale = m_reqScale;
+    m_sentResizeW = targetW;
+    m_sentResizeH = targetH;
+    m_sentResizeScale = targetScale;
 
     // ClientMsg::Resize = [1, [width, height, scale]]
     QByteArray buf;
@@ -226,9 +255,9 @@ void GliffClient::sendResize(int width, int height, float scale) {
     w.startArray(2);
     w.append(1);
     w.startArray(3);
-    w.append(static_cast<quint64>(m_reqWidth));
-    w.append(static_cast<quint64>(m_reqHeight));
-    w.append(m_reqScale);
+    w.append(static_cast<quint64>(targetW));
+    w.append(static_cast<quint64>(targetH));
+    w.append(targetScale);
     w.endArray();
     w.endArray();
     sendFrame(buf);
@@ -456,7 +485,8 @@ void GliffClient::handleMessage(const QByteArray& cborBody, const QByteArray& pa
             }
         }
         m_clientRepeat.store(hasClientRepeat, std::memory_order_release);
-        sendResize(m_reqWidth, m_reqHeight, m_reqScale);
+        // Wait for the first StreamConfig before sending Resize so we know
+        // whether the server encodes on GPU (0) or CPU (1).
         break;
     }
     case 1: // StreamConfig
@@ -489,6 +519,12 @@ void GliffClient::handleMessage(const QByteArray& cborBody, const QByteArray& pa
 void GliffClient::handleStreamConfig(const QCborArray& fields) {
     if (fields.size() < 6) return;
     const int codec = static_cast<int>(fields.at(0).toInteger(1));
+    const int prevPipeline = m_serverPipeline;
+    const bool firstConfig = !m_sawStreamConfig;
+    m_sawStreamConfig = true;
+    if (!fields.at(2).isNull() && !fields.at(2).isUndefined()) {
+        m_serverPipeline = static_cast<int>(fields.at(2).toInteger(-1));
+    }
     const int width = static_cast<int>(fields.at(3).toInteger(0));
     const int height = static_cast<int>(fields.at(4).toInteger(0));
     const uint32_t scaleMilli = static_cast<uint32_t>(std::max<qint64>(100, fields.at(5).toInteger(1000)));
@@ -519,6 +555,10 @@ void GliffClient::handleStreamConfig(const QCborArray& fields) {
             m_decoderWidth = m_streamWidth;
             m_decoderHeight = m_streamHeight;
         }
+    }
+
+    if (firstConfig || prevPipeline != m_serverPipeline) {
+        sendResize(m_reqWidth, m_reqHeight, m_reqScale);
     }
 }
 
@@ -618,10 +658,11 @@ bool GliffClient::convertCurrentAvFrame(QImage* outImage) {
 
     if (!m_swsCtx || m_swsSrcW != m_decodedFrame->width || m_swsSrcH != m_decodedFrame->height || m_swsSrcFmt != m_decodedFrame->format) {
         if (m_swsCtx) sws_freeContext(m_swsCtx);
-        // 1:1 color conversion (no spatial scaling): SWS_POINT uses FFmpeg's SIMD YUV->BGRA fast path.
+        // 1:1 color conversion directly to RGBA (Format_RGBX8888) so Qt6 RHI uploads
+        // to Vulkan/GL without a render-thread BGRA->RGBA byte-swap copy.
         m_swsCtx = sws_getContext(
             m_decodedFrame->width, m_decodedFrame->height, static_cast<AVPixelFormat>(m_decodedFrame->format),
-            m_decodedFrame->width, m_decodedFrame->height, AV_PIX_FMT_BGRA,
+            m_decodedFrame->width, m_decodedFrame->height, AV_PIX_FMT_RGBA,
             SWS_POINT, nullptr, nullptr, nullptr);
         m_swsSrcW = m_decodedFrame->width;
         m_swsSrcH = m_decodedFrame->height;
@@ -633,8 +674,8 @@ bool GliffClient::convertCurrentAvFrame(QImage* outImage) {
     m_frameRingIdx = (m_frameRingIdx + 1) % 3;
     QImage& slot = m_frameRing[m_frameRingIdx];
     if (slot.width() != m_decodedFrame->width || slot.height() != m_decodedFrame->height ||
-        slot.format() != QImage::Format_RGB32 || !slot.isDetached()) {
-        slot = QImage(m_decodedFrame->width, m_decodedFrame->height, QImage::Format_RGB32);
+        slot.format() != QImage::Format_RGBX8888 || !slot.isDetached()) {
+        slot = QImage(m_decodedFrame->width, m_decodedFrame->height, QImage::Format_RGBX8888);
     }
 
     uint8_t* dstData[4] = { slot.bits(), nullptr, nullptr, nullptr };

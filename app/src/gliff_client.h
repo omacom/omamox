@@ -100,6 +100,8 @@ private:
     float m_sentResizeScale = 0.0f;
 
     int m_codec = 1; // 0=RawBgra, 1=H264
+    int m_serverPipeline = -1; // -1=unknown, 0=Gpu, 1=Cpu
+    bool m_sawStreamConfig = false;
     int m_streamWidth = 0;
     int m_streamHeight = 0;
     int m_decoderCodec = -1;
